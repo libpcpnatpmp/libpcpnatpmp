@@ -262,6 +262,29 @@ int main(void) {
             }
             TEST(build_pcp_msg(&fs) != NULL);
             TEST(fs.pcp_msg_len <= PCP_MAX_LEN);
+            // no FILTER option fits after them: the request is not built, as
+            // without one the mapping is open to every peer
+            {
+                struct pcp_flow_filter filter;
+
+                memset(&filter, 0, sizeof(filter));
+                filter.prefix = 128;
+                fs.kd.operation = PCP_OPCODE_MAP;
+                fs.lifetime = 100;
+                fs.filters = &filter;
+                fs.filter_count = 1;
+                TEST(build_pcp_msg(&fs) == NULL);
+                // nor after the FILTER that removes the server's filters
+                fs.filter_reset = 1;
+                TEST(build_pcp_msg(&fs) == NULL);
+                // that FILTER is written first, so it always has room: a
+                // flow with no filters left removes the server's
+                fs.filters = NULL;
+                fs.filter_count = 0;
+                TEST(build_pcp_msg(&fs) != NULL);
+                TEST(fs.filter_reset_sent == 1);
+                fs.filter_reset = 0;
+            }
         }
 #endif
         TEST(build_pcp_msg(NULL) == NULL);

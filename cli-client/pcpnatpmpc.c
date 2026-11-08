@@ -604,7 +604,7 @@ static pcp_flow_t *create_flow(struct pcp_params *p, struct sockaddr *src,
     if (p->opt_filter && pcp_flow_set_filter_opt(
                              flow, filter_ip, (uint8_t)p->opt_filter_prefix) !=
                              PCP_ERR_SUCCESS) {
-        (void)fprintf(stderr, "Invalid prefix length for Filter option!\n");
+        (void)fprintf(stderr, "Invalid Filter option!\n");
         exit(1);
     }
 
