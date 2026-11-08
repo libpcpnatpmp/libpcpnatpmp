@@ -182,6 +182,17 @@ static void check_reservations_resent(const char *const *must_appear) {
     free(after_n);
 }
 
+/* a client of the test server at 127.0.0.1:5351; these tests are about
+ * what is re-sent, not when */
+static pcp_ctx_t *restart_client(void) {
+    pcp_ctx_t *ctx = pcp_init(0, NULL);
+
+    TEST(ctx);
+    pcp_set_restart_delay(ctx, 0);
+    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
+    return ctx;
+}
+
 static int run_scenario(uint8_t second_server_requests, int expect_success) {
     struct sockaddr_storage destination1_ip4;
     struct sockaddr_storage source1_ip4;
@@ -217,11 +228,7 @@ static int run_scenario(uint8_t second_server_requests, int expect_success) {
     sleep(4);
 #endif
 
-    ctx = pcp_init(0, NULL);
-    TEST(ctx);
-    /* these tests are about what is re-sent, not when */
-    pcp_set_restart_delay(ctx, 0);
-    pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2);
+    ctx = restart_client();
 
     sock_pton("0.0.0.0:0", (struct sockaddr *)&destination1_ip4);
     sock_pton("127.0.0.1:2222", (struct sockaddr *)&source1_ip4);
@@ -304,10 +311,12 @@ static int run_scenario(uint8_t second_server_requests, int expect_success) {
 static void *reservation_server_main(void *arg UNUSED) {
     server_info_t server_info;
 
-    /* before the restart: answers the three reservations, then goes away */
+    /* before the restart: up for an hour, so the epoch after the restart is
+     * clearly lower than expected; answers the three reservations, then goes
+     * away */
     init_server_info(&server_info, 3, LOG_BEFORE_RESTART);
     inet_pton(AF_INET6, "::ffff:9.9.9.9", &server_info.ext_ip);
-    server_info.epoch_time_start = time(NULL);
+    server_info.epoch_time_start = time(NULL) - 3600;
     execPCPServer("5351", "0.0.0.0", &server_info);
 
     /* after the restart: epoch starts again; logs until it times out */
@@ -320,7 +329,8 @@ static void *reservation_server_main(void *arg UNUSED) {
 }
 
 /* MAP, MAP with a FILTER option and PEER reservations all come back, with
- * their options, when the server restarts. */
+ * their options, when the server restarts. The restart shows in the epoch of
+ * the first renewal's reply. */
 static void run_reservation_scenario(void) {
     struct sockaddr_storage src[3], dst, filter_ip;
     pcp_flow_t *flow[3];
@@ -345,9 +355,7 @@ static void run_reservation_scenario(void) {
     TEST(pthread_create(&thread, NULL, reservation_server_main, NULL) == 0);
     sleep(1);
 
-    ctx = pcp_init(0, NULL);
-    TEST(ctx);
-    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
+    ctx = restart_client();
     sock_pton("127.0.0.1:3001", (struct sockaddr *)&src[0]);
     sock_pton("127.0.0.1:3002", (struct sockaddr *)&src[1]);
     sock_pton("127.0.0.1:3003", (struct sockaddr *)&src[2]);
@@ -367,8 +375,8 @@ static void run_reservation_scenario(void) {
         TEST(pcp_wait(flow[i], 3000, 0) == pcp_state_succeeded);
     }
 
-    /* renewals go to the restarted server, which makes the client re-send
-     * every reservation */
+    /* renewals go to the restarted server, whose epoch makes the client
+     * re-send every reservation */
     gettimeofday(&end, NULL);
     end.tv_sec += 12;
     do {
@@ -492,10 +500,7 @@ static void run_announce_scenario(int client_hears_announcements) {
     TEST(pthread_create(&thread, NULL, announce_server_main, &args) == 0);
     sleep(1);
 
-    ctx = pcp_init(0, NULL);
-    TEST(ctx);
-    pcp_set_restart_delay(ctx, 0);
-    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
+    ctx = restart_client();
     sock_pton("127.0.0.1:3004", (struct sockaddr *)&src);
     sock_pton("8.8.8.8:4444", (struct sockaddr *)&filter_ip);
     flow = pcp_new_flow(ctx, (struct sockaddr *)&src, NULL,
