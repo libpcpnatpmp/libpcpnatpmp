@@ -90,23 +90,27 @@ static void *add_filter_removal(pcp_flow_t *f, void *cur) {
  * leave the server without the flow's filters: the server has no filter and
  * none fits. */
 static void *add_filter_options(pcp_flow_t *f, void *cur) {
-    uint16_t i, written = 0, pending = 0;
+    uint16_t i, written = 0, pending = 0, held, room;
     int full = 0;
     void *next;
 
     /* forget what an earlier request carried: it is sent again unless the
      * server accepted it */
-    f->filter_reset_sent = 0;
-    for (i = 0; i < f->filter_count; i++) {
-        if (f->filters[i].state == PCP_FILTER_IN_REQUEST) {
-            f->filters[i].state = PCP_FILTER_PENDING;
-        }
-    }
+    pcp_flow_filters_request_lost(f);
+    f->filter_last_total = 0;
     /* RFC 6887 section 13.3: a MAP request with a lifetime of 0 (a delete)
      * which carries a FILTER option is MALFORMED_OPTION; the server has the
      * peers of the mapping anyway */
     if (f->lifetime == 0) {
         return cur;
+    }
+
+    /* the filters the server has after this request, and how many new ones
+     * it may take (filter_try_total, after EXCESSIVE_REMOTE_PEERS) */
+    held = f->filter_reset ? 0 : pcp_flow_filters_accepted(f);
+    room = UINT16_MAX;
+    if (f->filter_try_total) {
+        room = f->filter_try_total > held ? f->filter_try_total - held : 0;
     }
 
     /* add_filter_removal() wrote it */
@@ -116,6 +120,9 @@ static void *add_filter_options(pcp_flow_t *f, void *cur) {
             continue;
         }
         pending++;
+        if (written >= room) {
+            continue; /* over the server's limit */
+        }
         next = full ? NULL : add_filter_option(f, cur, &f->filters[i]);
         if (next == NULL) {
             full = 1; /* no room left in the message, only counting */
@@ -126,15 +133,17 @@ static void *add_filter_options(pcp_flow_t *f, void *cur) {
         f->filter_sent = 1;
         written++;
     }
-    if (written == 0 && full &&
-        (f->filter_reset || pcp_flow_filters_accepted(f) == 0)) {
+    f->filter_last_total = held + written;
+    if (written == 0 && full && held == 0) {
         PCP_LOG(PCP_LOGLVL_WARN, "%s", "no room for a FILTER option");
         return NULL;
     }
     if (written < pending) {
         /* a filter that cannot go in any request (the message is full of
-         * other options) is not sent until the filters are sent again */
-        int never = written == 0 && full;
+         * other options, or the server's known limit is reached) is not
+         * sent until the filters are sent again */
+        int never = (written == 0 && full) ||
+                    (f->filter_server_limit && written >= room);
         pcp_loglvl_e level = never ? PCP_LOGLVL_WARN : PCP_LOGLVL_DEBUG;
 
         PCP_LOG(level, "%u of %u pending FILTER options in the request%s",

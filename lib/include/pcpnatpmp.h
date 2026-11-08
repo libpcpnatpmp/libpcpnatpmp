@@ -327,6 +327,11 @@ int pcp_flow_set_filter_mode(pcp_flow_t *f, pcp_filter_mode_e mode);
  * sent, and the flow fails: when the other options leave no room for a FILTER
  * option. The option that removes the server's filters is written first, so
  * it always has room.
+ * A server accepts a limited number of FILTER options per mapping (RFC 6887
+ * section 13.3 counts each as a permitted "remote peer"), and answers a
+ * request that would go over it with EXCESSIVE_REMOTE_PEERS; the flow then
+ * sends one filter fewer, until the server accepts. The filters over that
+ * limit are not sent; pcp_flow_get_info() reports the limit.
  */
 pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
                                   uint8_t filter_prefix);
@@ -397,6 +402,14 @@ typedef struct pcp_flow_info {
     // whose mappings are far from renewal for its epoch about every 10
     // minutes, so a recent time shows the server is there.
     time_t server_last_response;
+    // FILTER options (see pcp_flow_set_filter_opt()): the flow's filters,
+    // how many of them this server has accepted, and the most FILTER options
+    // it accepts on the mapping, learned from its EXCESSIVE_REMOTE_PEERS
+    // answers (0: not known). Filters over that limit are not sent until the
+    // server restarts or a filter is removed.
+    uint16_t filter_count;
+    uint16_t filter_accepted;
+    uint16_t filter_server_limit;
 } pcp_flow_info_t;
 
 // Allocates info_buf by malloc, has to be freed by client when no longer
