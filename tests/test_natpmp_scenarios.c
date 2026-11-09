@@ -495,8 +495,7 @@ static const scenario_t scenarios[] = {
       {S_MAP, IPPROTO_TCP, 1235, 3600, 1},
       {S_MAP, IPPROTO_TCP, 1236, 3600, 2},
       {S_RUN, 300},
-      {S_EXPECT_MAP_REQUESTS, 2}},
-     "the client sends every flow's request at once"},
+      {S_EXPECT_MAP_REQUESTS, 2}}},
     // RFC 6886 section 3.3: a reply from an address other than the
     // gateway's is dropped
     {"replies from another address",
