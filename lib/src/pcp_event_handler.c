@@ -515,12 +515,24 @@ static int other_waiting_iter(pcp_flow_t *f, void *data) {
 }
 
 // returns 1 if the flow may not send now; its timeout is then set to the end
-// of the current window
+// of the current window; 2 if a NO_RESOURCES hold defers it to the hold's end
 static int pace_defer(pcp_flow_t *f, int first_transmission) {
     pcp_server_t *server = get_pcp_server(f->ctx, f->pcp_server_indx);
     if (server && server->restart_pending) {
         f->timeout = server->restart_resend_at;
         return 1;
+    }
+    // a request for a new mapping is held back, sent first or again, but not
+    // a renewal; a deletion (lifetime 0) only after a refused deletion
+    if (server && ((f->state == pfs_send && f->lifetime != 0) ||
+                   server->no_resources_all)) {
+        struct timeval ctv;
+
+        pcp_gettime(&ctv);
+        if (timeval_comp(&ctv, &server->no_resources_until) < 0) {
+            f->timeout = server->no_resources_until;
+            return 2;
+        }
     }
     // RFC 6886 section 3.1: requests to a NAT-PMP gateway go one at a time,
     // the next once the gateway has answered the one before. A delete is not
@@ -664,6 +676,7 @@ static pcp_flow_event_e fhndl_send(pcp_flow_t *f, pcp_recv_msg_t *msg) {
 static pcp_flow_event_e fhndl_resend(pcp_flow_t *f,
                                      UNUSED pcp_recv_msg_t *msg) {
     pcp_server_t *s = get_pcp_server(f->ctx, f->pcp_server_indx);
+    int defer;
     PCP_LOG_BEGIN(PCP_LOGLVL_DEBUG);
 
     if (!s) {
@@ -671,8 +684,11 @@ static pcp_flow_event_e fhndl_resend(pcp_flow_t *f,
         return fev_failed;
     }
 
-    if (pace_defer(f, 0)) {
-        f->resend_deferred = 1;
+    defer = pace_defer(f, 0);
+    if (defer) {
+        // after a hold, fhndl_send() sends the request anew: the hold does
+        // not count against the server's time to answer
+        f->resend_deferred = defer == 1;
         PCP_LOG_END(PCP_LOGLVL_DEBUG);
         return fev_none;
     }
@@ -722,6 +738,29 @@ static pcp_flow_event_e fhndl_shortlifeerror(pcp_flow_t *f,
     pcp_gettime(&f->timeout);
     f->timeout.tv_sec +=
         MIN(MAX(msg->recv_lifetime, PCP_MIN_ERROR_WAIT), PCP_MAX_ERROR_WAIT);
+
+    // RFC 6887 sections 11.4 and 12.4: NO_RESOURCES holds back requests for
+    // new mappings to the whole server for the error's lifetime, and every
+    // request if it answered a deletion
+    if (msg->recv_version != 0 && msg->recv_result == PCP_RES_NO_RESOURCES) {
+        pcp_server_t *s = get_pcp_server(f->ctx, f->pcp_server_indx);
+
+        if (s) {
+            struct timeval ctv, until = f->timeout;
+            int all = f->lifetime == 0;
+
+            // a hold still running keeps its end and scope if they are wider
+            pcp_gettime(&ctv);
+            if (timeval_comp(&ctv, &s->no_resources_until) < 0) {
+                all = all || s->no_resources_all;
+                if (timeval_comp(&until, &s->no_resources_until) < 0) {
+                    until = s->no_resources_until;
+                }
+            }
+            s->no_resources_until = until;
+            s->no_resources_all = (uint8_t)all;
+        }
+    }
 
     return fev_none;
 }
@@ -1410,6 +1449,10 @@ static pcp_server_state_e handle_server_restart(pcp_server_t *s) {
         s->next_timeout = s->restart_resend_at;
         return pss_wait_io;
     }
+    // a NO_RESOURCES hold described the server before it restarted
+    s->no_resources_until.tv_sec = 0;
+    s->no_resources_until.tv_usec = 0;
+    s->no_resources_all = 0;
 
     if (max_ms == 0) {
         resend_after_restart(s);

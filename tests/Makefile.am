@@ -24,6 +24,7 @@ check_PROGRAMS = test_server_restart \
                  test_natpmp_retransmit \
                  test_natpmp_scenarios \
                  test_natpmp_one_at_a_time \
+                 test_no_resources_hold \
                  test_pcp_cli_nonce \
                  test_sock_ntop \
                  test_pcp_logger \
@@ -141,6 +142,10 @@ test_natpmp_scenarios_LDFLAGS = -static
 test_natpmp_one_at_a_time_SOURCES = test_natpmp_one_at_a_time.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_natpmp_one_at_a_time_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_natpmp_one_at_a_time_LDFLAGS = -static
+
+test_no_resources_hold_SOURCES = test_no_resources_hold.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
+test_no_resources_hold_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_no_resources_hold_LDFLAGS = -static
 
 test_pcp_cli_client_SOURCES = test_pcp_cli_client.c $(TEST_PROCESS_HELPER_SOURCES) $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_pcp_cli_client_CPPFLAGS = $(AM_CPPFLAGS) -DPCP_CLI_CLIENT_EXE=\"$(abs_top_builddir)/cli-client/pcpnatpmpc$(EXEEXT)\" -DPCP_TEST_SERVER_EXE=\"$(abs_top_builddir)/test-server/pcp-server$(EXEEXT)\"
