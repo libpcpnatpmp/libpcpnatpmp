@@ -124,7 +124,7 @@ test_prefer_failure_response_LDFLAGS = -static
 test_third_party_response_SOURCES = test_third_party_response.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_third_party_response_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_third_party_response_LDFLAGS = -static
-test_natpmp_retransmit_SOURCES = test_natpmp_retransmit.c
+test_natpmp_retransmit_SOURCES = test_natpmp_retransmit.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_natpmp_retransmit_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_natpmp_retransmit_LDFLAGS = -static
 

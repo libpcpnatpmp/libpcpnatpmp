@@ -60,7 +60,8 @@ add_executable (test_prefer_failure_response test_prefer_failure_response.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 add_executable (test_third_party_response test_third_party_response.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
-add_executable (test_natpmp_retransmit test_natpmp_retransmit.c)
+add_executable (test_natpmp_retransmit test_natpmp_retransmit.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 set (TEST_PCP_CLI_NONCE_SRC
     test_pcp_cli_nonce.c
     ${TEST_PROCESS_HELPER_SOURCES}

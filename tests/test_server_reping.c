@@ -66,6 +66,20 @@ static void run_after_update(pcp_ctx_t *ctx, pcp_flow_t *flow) {
     pcp_pulse(ctx, NULL);
 }
 
+// Makes the flow the server's ping, unanswered since its first request
+// long ago, and runs the client once the ping is due again.
+static void resend_ping(pcp_ctx_t *ctx, pcp_server_t *s, pcp_flow_t *flow) {
+    s->server_state = pss_wait_ping_resp;
+    s->ping_flow_msg = flow;
+    pcp_flow_updated(flow);
+    // after pcp_flow_updated(), which would make it send anew
+    flow->state = pfs_wait_resp;
+    flow->first_sent.tv_sec = 0;
+    flow->first_sent.tv_usec = 0;
+    test_sleep_ms(1000);
+    pcp_pulse(ctx, NULL);
+}
+
 int main(void) {
     pcp_server_t *s = NULL;
     struct sockaddr_storage source_ip4;
@@ -165,21 +179,18 @@ int main(void) {
     TEST(flow->state == pfs_failed);
 
     s->server_state = pss_wait_ping_resp;
-    s->ping_count = 0;
     s->ping_flow_msg = NULL;
     run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
     s->server_state = pss_version_negotiation;
     s->next_version = s->pcp_version;
-    s->ping_count = 0;
     s->ping_flow_msg = NULL;
     run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
     TEST(s->pcp_version == PCP_MAX_SUPPORTED_VERSION);
 
     s->server_state = pss_version_negotiation;
-    s->ping_count = 0;
     s->ping_flow_msg = NULL;
     s->pcp_version = 0;
     run_after_update(ctx, flow);
@@ -187,14 +198,18 @@ int main(void) {
 
     s->pcp_version = PCP_MAX_SUPPORTED_VERSION;
     s->server_state = pss_wait_ping_resp;
-    s->ping_count = 0;
     s->ping_flow_msg = NULL;
     run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
-    s->server_state = pss_wait_ping_resp;
-    s->ping_count = PCP_MAX_PING_COUNT - 1;
-    run_after_update(ctx, flow);
+    // without a time limit a PCP ping is resent, the server not given up on
+    pcp_set_response_timeout(ctx, 0);
+    resend_ping(ctx, s, flow);
+    TEST(s->server_state == pss_wait_ping_resp);
+
+    // a ping unanswered past the time limit gives up on the server
+    pcp_set_response_timeout(ctx, 1);
+    resend_ping(ctx, s, flow);
     TEST(s->server_state == pss_not_working);
 
     PD_SOCKET_CLEANUP();
