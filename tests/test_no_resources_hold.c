@@ -31,10 +31,13 @@
 // The test plays the PCP server itself. After a NO_RESOURCES answer the
 // client must hold back requests for new mappings to that server, and every
 // request if the answer was to a deletion, for the error's lifetime (RFC 6887
-// sections 11.4, 12.4).
+// sections 11.4, 12.4). A NAT-PMP gateway's Out of resources means the same.
 #define HEADER_LEN 24
 #define MAP_LEN 36
 #define NO_RESOURCES 8
+// NAT-PMP (RFC 6886 section 3.5)
+#define NATPMP_MAP_LEN 12
+#define NATPMP_OUT_OF_RESOURCES 4
 #define PORTS 4
 // the shortest hold: the client waits at least PCP_MIN_ERROR_WAIT, 30 s
 #define MIN_HOLD_MS 30000
@@ -54,12 +57,35 @@ static uint8_t last_req[PORTS][HEADER_LEN + MAP_LEN];
 // show once 3 s have passed (RFC 6887 section 8.5)
 static uint32_t epoch = 1000;
 static time_t epoch_start;
+// the protocol the server speaks: 2 for PCP, 0 for NAT-PMP
+static uint8_t version = 2;
+// the NAT-PMP gateway's answer to the external address request
+static uint16_t announce_result;
 
 static int server_port;
 
 // the server's epoch now, which grows with time as a server's clock does
 static uint32_t epoch_now(void) {
     return epoch + (uint32_t)(time(NULL) - epoch_start);
+}
+
+// Answers the NAT-PMP MAP request `req` with `result`; a MAP refused has
+// lifetime 0, so the hold is the shortest one.
+static void answer_natpmp(const uint8_t *req, uint16_t result) {
+    uint8_t resp[16];
+    uint32_t e = htonl(epoch_now());
+    uint16_t code = htons(result);
+
+    memset(resp, 0, sizeof(resp));
+    resp[1] = (uint8_t)(0x80 | req[1]);
+    memcpy(resp + 2, &code, 2);
+    memcpy(resp + 4, &e, 4);
+    memcpy(resp + 8, req + 4, 2); // internal port
+    if (result == 0) {
+        memcpy(resp + 10, req + 4, 2); // the same external port
+        memcpy(resp + 12, req + 8, 4); // the lifetime asked for
+    }
+    scripted_server_send(server, resp, sizeof(resp), &client);
 }
 
 // Answers the MAP request `req` with `result`; an error has lifetime 0, so
@@ -69,6 +95,10 @@ static void answer(const uint8_t *req, uint8_t result) {
     uint32_t lifetime;
     size_t len;
 
+    if (version == 0) {
+        answer_natpmp(req, result);
+        return;
+    }
     memcpy(&lifetime, req + 4, 4);
     len = scripted_response(resp, req, result,
                             result != 0 ? 0 : ntohl(lifetime), epoch_now());
@@ -85,11 +115,22 @@ static int on_request(PCP_SOCKET s, const uint8_t *req, int got,
 
     (void)s;
     client = *from;
-    if (got < HEADER_LEN + MAP_LEN || req[0] != 2 || req[1] != 1) {
+    if (version == 0 && got >= 2 && req[0] == 0 && req[1] == 0) {
+        // the gateway's external address, 9.9.9.9
+        scripted_answer_announce(server, &client, announce_result, 9,
+                                 epoch_now());
         return 0;
     }
-    memcpy(&port, req + HEADER_LEN + 16, 2);
-    memcpy(&lifetime, req + 4, 4);
+    if (version == 0 && got >= NATPMP_MAP_LEN && req[0] == 0 && req[1] == 2) {
+        memcpy(&port, req + 4, 2);
+        memcpy(&lifetime, req + 8, 4);
+    } else if (version == 2 && got >= HEADER_LEN + MAP_LEN && req[0] == 2 &&
+               req[1] == 1) {
+        memcpy(&port, req + HEADER_LEN + 16, 2);
+        memcpy(&lifetime, req + 4, 4);
+    } else {
+        return 0;
+    }
     i = ntohs(port) - 1234;
     if (i < 0 || i >= PORTS) {
         return 0;
@@ -107,7 +148,9 @@ static int on_request(PCP_SOCKET s, const uint8_t *req, int got,
     }
     memcpy(last_req[i], req, sizeof(last_req[i]));
     if (how == SUCCEED || how == REFUSE) {
-        answer(req, how == SUCCEED ? 0 : NO_RESOURCES);
+        answer(req, how == SUCCEED ? 0
+                    : version == 0 ? NATPMP_OUT_OF_RESOURCES
+                                   : NO_RESOURCES);
     }
     return 0;
 }
@@ -118,7 +161,7 @@ static void pump(pcp_ctx_t *ctx, int ms) {
 }
 
 static pcp_ctx_t *start(void) {
-    pcp_ctx_t *ctx = scripted_client(2, server_port);
+    pcp_ctx_t *ctx = scripted_client(version, server_port);
     int i;
 
     pcp_set_restart_delay(ctx, 0);
@@ -154,6 +197,21 @@ static void new_mappings_held(void) {
     pcp_close_flow(kept);
     pump(ctx, 500);
     expect("deletions during the hold", seen_delete[3], 1);
+    pcp_terminate(ctx, 0);
+}
+
+// A NAT-PMP gateway's Out of resources to the external address request
+// holds back new mappings only: that request deletes no mapping.
+static void announce_refused(void) {
+    pcp_ctx_t *ctx = start();
+    pcp_server_t *s = get_pcp_server(ctx, 0);
+
+    TEST(s != NULL);
+    announce_result = NATPMP_OUT_OF_RESOURCES;
+    scripted_new_flow(ctx, 0);
+    pump(ctx, 300);
+    TEST(s->no_resources_until.tv_sec != 0 && !s->no_resources_all);
+    announce_result = 0;
     pcp_terminate(ctx, 0);
 }
 
@@ -322,6 +380,10 @@ int main(void) {
     server = scripted_server_open(&server_port);
 
     new_mappings_held();
+    version = 0;
+    new_mappings_held();
+    announce_refused();
+    version = 2;
     retransmission_held();
     everything_held(0);
     everything_held(1);
