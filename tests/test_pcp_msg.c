@@ -66,7 +66,7 @@ int main(void) {
         TEST(parse_response(&msg) == PCP_ERR_SUCCESS);
         TEST(msg.recv_version == 0);
         TEST(msg.recv_epoch == 1234);
-        TEST(msg.recv_result == 11);
+        TEST(msg.recv_result == 255);
         msg.pcp_msg_len = sizeof(natpmp_a) - 1;
         TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
 
@@ -142,12 +142,22 @@ int main(void) {
                      {5, PCP_RES_UNSUPP_OPCODE},
                      {6, 255},
                      {9, 255}};
+        nat_pmp_announce_resp_t announce;
         nat_pmp_map_resp_t map;
         nat_pmp_inv_version_resp_t inv;
         pcp_recv_msg_t msg;
         size_t i;
 
         for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+            memset(&announce, 0, sizeof(announce));
+            announce.opcode = 0x80 | NATPMP_OPCODE_ANNOUNCE;
+            announce.result = htons(codes[i].natpmp);
+            memset(&msg, 0, sizeof(msg));
+            memcpy(&msg.pcp_msg_buffer, &announce, sizeof(announce));
+            msg.pcp_msg_len = sizeof(announce);
+            TEST(parse_response(&msg) == PCP_ERR_SUCCESS);
+            TEST(msg.recv_result == codes[i].pcp);
+
             memset(&map, 0, sizeof(map));
             map.opcode = 0x80 | NATPMP_OPCODE_MAP_TCP;
             map.result = htons(codes[i].natpmp);

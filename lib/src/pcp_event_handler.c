@@ -830,7 +830,9 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
 #ifndef PCP_DISABLE_NATPMP
     if (msg->recv_version == 0) {
         if (msg->kd.operation == NATPMP_OPCODE_ANNOUNCE) {
-            s->natpmp_ext_addr = S6_ADDR32(&msg->assigned_ext_ip)[3];
+            if (msg->recv_result == PCP_RES_SUCCESS) {
+                s->natpmp_ext_addr = S6_ADDR32(&msg->assigned_ext_ip)[3];
+            }
             if ((s->pcp_version == 0) && (s->ping_flow_msg) &&
                 (s->ping_flow_msg->kd.operation == PCP_OPCODE_ANNOUNCE)) {
                 f = s->ping_flow_msg;

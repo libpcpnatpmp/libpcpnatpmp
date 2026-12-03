@@ -640,6 +640,7 @@ static pcp_errno parse_v0_resp(pcp_recv_msg_t *f, pcp_response_t *resp) {
             nat_pmp_announce_resp_t *r = (nat_pmp_announce_resp_t *)resp;
 
             f->recv_epoch = ntohl(r->epoch);
+            f->recv_result = natpmp_result(ntohs(r->result));
             S6_ADDR32(&f->assigned_ext_ip)[0] = 0;
             S6_ADDR32(&f->assigned_ext_ip)[1] = 0;
             S6_ADDR32(&f->assigned_ext_ip)[2] = htonl(0xFFFF);

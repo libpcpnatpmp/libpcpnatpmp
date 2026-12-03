@@ -33,6 +33,7 @@
 
 #include "pcpnatpmp.h"
 
+#include "pcp_client_db.h"
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include "test_macro.h"
@@ -60,6 +61,22 @@ static PCP_SOCKET open_server(void) {
     return sock;
 }
 
+static void answer_announce(PCP_SOCKET server,
+                            const struct sockaddr_storage *to, uint16_t result,
+                            uint8_t external_ip_octet) {
+    uint8_t resp[12] = {0};
+    uint32_t epoch = htonl(1000);
+    uint16_t code = htons(result);
+
+    resp[1] = 0x80 | NATPMP_OPCODE_ANNOUNCE;
+    memcpy(resp + 2, &code, sizeof(code));
+    memcpy(resp + 4, &epoch, sizeof(epoch));
+    resp[8] = resp[9] = resp[10] = resp[11] = external_ip_octet;
+    TEST(sendto(server, (const char *)resp, sizeof(resp), 0,
+                (const struct sockaddr *)to,
+                SA_LEN((struct sockaddr *)to)) == sizeof(resp));
+}
+
 // Answers one NAT-PMP request in `req`; a MAP gets `result`.
 static void answer(PCP_SOCKET server, const uint8_t *req, int len,
                    const struct sockaddr_storage *to, uint16_t result) {
@@ -77,6 +94,10 @@ static void answer(PCP_SOCKET server, const uint8_t *req, int len,
         resp[8] = resp[9] = resp[10] = resp[11] = 9;
         resp_len = 12;
     } else {
+        if (result == 0) {
+            answer_announce(server, to, 0, 9);
+            answer_announce(server, to, 3, 8);
+        }
         TEST(len >= 12);
         code = htons(result);
         memcpy(resp + 2, &code, 2);
@@ -139,6 +160,10 @@ static void check(uint16_t natpmp_code, pcp_fstate_e state, uint8_t pcp_code) {
         TEST(0);
     }
     free(info);
+
+    if (natpmp_code == 0) {
+        TEST(ctx->pcp_db.pcp_servers[0].natpmp_ext_addr == 0x09090909);
+    }
 
     pcp_terminate(ctx, 0);
     CLOSE(server);
