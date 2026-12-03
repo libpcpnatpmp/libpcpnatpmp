@@ -142,14 +142,17 @@ void pcp_terminate(pcp_ctx_t *ctx, int close_flows);
 /*
  * Creates new PCP message from parameters parsed to this function:
  *  src_addr    source IP/port
- *  dst_addr    destination IP/port - optional
+ *  dst_addr    destination IP/port - optional; makes the flow a PEER, which
+ *              needs a non-zero protocol and source and destination ports
  *  ext_addr    sugg. ext. IP/port  - optional
- *  protocol    protocol associated with flow
+ *  protocol    protocol associated with flow; 0 maps all protocols, and
+ *              then needs source port 0 (all ports)
  *  lifetime    time in seconds how long should mapping last
  *  userdata    pointer to user data associated with a new flow
  *
  *  return value
- *  pcp_flow_t *used in other functions to reference this flow.
+ *  pcp_flow_t *used in other functions to reference this flow, or NULL on
+ *  invalid arguments.
  */
 pcp_flow_t *pcp_new_flow(pcp_ctx_t *ctx, struct sockaddr *src_addr,
                          struct sockaddr *dst_addr, struct sockaddr *ext_addr,
@@ -186,9 +189,13 @@ void pcp_flow_set_user_data(pcp_flow_t *f, void *userdata);
 void *pcp_flow_get_user_data(pcp_flow_t *f);
 
 /*
- * Set 3rd party option to the existing message flow info.
+ * Set 3rd party option to the existing message flow info. Valid only for a
+ * MAP or PEER flow, with an AF_INET or AF_INET6 address other than the flow's
+ * source address; otherwise returns PCP_ERR_BAD_ARGS and leaves the flow
+ * unchanged.
  */
-void pcp_flow_set_3rd_party_opt(pcp_flow_t *f, struct sockaddr *thirdp_addr);
+pcp_errno pcp_flow_set_3rd_party_opt(pcp_flow_t *f,
+                                     struct sockaddr *thirdp_addr);
 
 #ifdef PCP_FLOW_PRIORITY
 /*
@@ -225,16 +232,19 @@ int pcp_flow_set_location(pcp_flow_t *f, pcp_location_option_p loc);
  * 1 to 32, and is sent as 97 to 128; a value already in 96 to 128 is taken as
  * adjusted and sent unchanged, so 96 permits every IPv4 peer.
  * For any other IPv6 address it is 1 to 128.
- * An invalid prefix length, a NULL filter_ip or an address family other than
- * AF_INET/AF_INET6 is logged and the call leaves the flow unchanged.
+ * Valid only for a MAP flow. Any other flow, an invalid prefix length, a NULL
+ * filter_ip or an address family other than AF_INET/AF_INET6 is logged, and
+ * the call returns PCP_ERR_BAD_ARGS and leaves the flow unchanged.
  */
-void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
-                             uint8_t filter_prefix);
+pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
+                                  uint8_t filter_prefix);
 
 /*
- * Append prefer failure option.
+ * Append prefer failure option. Valid only for a MAP flow with a suggested
+ * external port; for any other flow, returns PCP_ERR_BAD_ARGS and leaves
+ * the flow unchanged.
  */
-void pcp_flow_set_prefer_failure_opt(pcp_flow_t *f);
+pcp_errno pcp_flow_set_prefer_failure_opt(pcp_flow_t *f);
 
 #ifdef PCP_SADSCP
 /*
