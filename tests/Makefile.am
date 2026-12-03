@@ -15,6 +15,7 @@ check_PROGRAMS = test_server_restart \
                  test_lifetime_renewal \
                  test_pcp_client_db \
                  test_pcp_api \
+                 test_response_validation \
                  test_natpmp_result_codes \
                  test_result_codes \
                  test_prefer_failure_response \
@@ -93,6 +94,10 @@ test_pcp_client_db_LDFLAGS = -static
 test_pcp_api_SOURCES = test_pcp_api.c
 test_pcp_api_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_pcp_api_LDFLAGS = -static
+
+test_response_validation_SOURCES = test_response_validation.c
+test_response_validation_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_response_validation_LDFLAGS = -static
 
 test_natpmp_result_codes_SOURCES = test_natpmp_result_codes.c
 test_natpmp_result_codes_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
