@@ -29,6 +29,9 @@
 int main(void) {
     pcp_flow_t *f1, *f2;
     pcp_ctx_t *ctx;
+    struct sockaddr_storage internal, suggested, no_family;
+    struct sockaddr_storage int_port0, int_port1, peer_port0, peer_port1;
+    struct sockaddr_storage int6, peer6;
 
     pcp_log_level = PCP_LOGLVL_NONE;
 
@@ -78,8 +81,12 @@ int main(void) {
 
     ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
     TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
-    TEST((pcp_new_flow(ctx, Sock_pton("[::1]:1234"), Sock_pton("[::1]"), NULL,
-                       IPPROTO_TCP, 100, NULL)) == NULL);
+    // no IPv6 server; separate buffers, as Sock_pton() returns the same
+    // static one each call
+    TEST(sock_pton("[::1]:1234", (struct sockaddr *)&int6) == 0);
+    TEST(sock_pton("[::1]:4321", (struct sockaddr *)&peer6) == 0);
+    TEST((pcp_new_flow(ctx, (struct sockaddr *)&int6, (struct sockaddr *)&peer6,
+                       NULL, IPPROTO_TCP, 100, NULL)) == NULL);
 
     pcp_pulse(NULL, NULL);
     pcp_pulse(ctx, NULL);
@@ -88,14 +95,96 @@ int main(void) {
     // PCP PEER/MAP tests
     TEST(pcp_new_flow(NULL, NULL, NULL, NULL, 0, 0, NULL) == NULL);
     TEST(pcp_new_flow(ctx, NULL, NULL, NULL, 0, 0, NULL) == NULL);
-
-    TEST((f1 = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"),
-                            Sock_pton("127.0.0.1"), NULL, IPPROTO_TCP, 100,
+    // a MAP for all protocols (0) is for all ports too
+    TEST(pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL, NULL, 0, 100,
+                      NULL) == NULL);
+    TEST((f1 = pcp_new_flow(ctx, Sock_pton("127.0.0.1"), NULL, NULL, 0, 100,
                             NULL)) != NULL);
+    pcp_delete_flow(f1);
+
+    // a PEER needs a protocol, an internal port and a remote peer port
+    TEST(sock_pton("127.0.0.1", (struct sockaddr *)&int_port0) == 0);
+    TEST(sock_pton("127.0.0.1:1234", (struct sockaddr *)&int_port1) == 0);
+    TEST(sock_pton("127.0.0.2", (struct sockaddr *)&peer_port0) == 0);
+    TEST(sock_pton("127.0.0.2:4321", (struct sockaddr *)&peer_port1) == 0);
+    TEST(pcp_new_flow(ctx, (struct sockaddr *)&int_port1,
+                      (struct sockaddr *)&peer_port1, NULL, 0, 100,
+                      NULL) == NULL);
+    TEST(pcp_new_flow(ctx, (struct sockaddr *)&int_port0,
+                      (struct sockaddr *)&peer_port1, NULL, IPPROTO_TCP, 100,
+                      NULL) == NULL);
+    TEST(pcp_new_flow(ctx, (struct sockaddr *)&int_port1,
+                      (struct sockaddr *)&peer_port0, NULL, IPPROTO_TCP, 100,
+                      NULL) == NULL);
+    TEST((f1 = pcp_new_flow(ctx, (struct sockaddr *)&int_port1,
+                            (struct sockaddr *)&peer_port1, NULL, IPPROTO_TCP,
+                            100, NULL)) != NULL);
+    pcp_delete_flow(f1);
+
+    TEST((f1 = pcp_new_flow(ctx, (struct sockaddr *)&int_port1,
+                            (struct sockaddr *)&peer_port1, NULL, IPPROTO_TCP,
+                            100, NULL)) != NULL);
     TEST((f2 = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL, NULL,
                             IPPROTO_TCP, 100, NULL)) != NULL);
-    pcp_flow_set_prefer_failure_opt(f2);
-    pcp_flow_set_prefer_failure_opt(f2);
+    // PREFER_FAILURE goes only into a MAP that suggests an external port
+    TEST(pcp_flow_set_prefer_failure_opt(NULL) == PCP_ERR_BAD_ARGS);
+    TEST(pcp_flow_set_prefer_failure_opt(f1) == PCP_ERR_BAD_ARGS);
+    TEST(f1->pfailure_option_present == 0);
+    TEST(pcp_flow_set_prefer_failure_opt(f2) == PCP_ERR_BAD_ARGS);
+    TEST(f2->pfailure_option_present == 0);
+    pcp_delete_flow(f2);
+    // separate buffers: Sock_pton() returns the same static one every call
+    TEST(sock_pton("127.0.0.1:1234", (struct sockaddr *)&internal) == 0);
+    TEST(sock_pton("0.0.0.0:5678", (struct sockaddr *)&suggested) == 0);
+    TEST((f2 = pcp_new_flow(ctx, (struct sockaddr *)&internal, NULL,
+                            (struct sockaddr *)&suggested, IPPROTO_TCP, 100,
+                            NULL)) != NULL);
+    TEST(f2->map_peer.ext_port == htons(5678));
+    TEST(pcp_flow_set_prefer_failure_opt(f2) == PCP_ERR_SUCCESS);
+    TEST(pcp_flow_set_prefer_failure_opt(f2) == PCP_ERR_SUCCESS);
+    TEST(f2->pfailure_option_present == 1);
+    // THIRD_PARTY names another host, never the flow's own source address
+    TEST(pcp_flow_set_3rd_party_opt(NULL, Sock_pton("192.0.2.5")) ==
+         PCP_ERR_BAD_ARGS);
+    TEST(pcp_flow_set_3rd_party_opt(f2, NULL) == PCP_ERR_BAD_ARGS);
+    memset(&no_family, 0, sizeof(no_family));
+    no_family.ss_family = AF_UNSPEC;
+    TEST(pcp_flow_set_3rd_party_opt(f2, (struct sockaddr *)&no_family) ==
+         PCP_ERR_BAD_ARGS);
+    TEST(pcp_flow_set_3rd_party_opt(f2, Sock_pton("127.0.0.1")) ==
+         PCP_ERR_BAD_ARGS);
+    TEST(f2->third_party_option_present == 0);
+    TEST(pcp_flow_set_3rd_party_opt(f2, Sock_pton("192.0.2.5")) ==
+         PCP_ERR_SUCCESS);
+    TEST(f2->third_party_option_present == 1);
+    // a flow from 0.0.0.0 takes the address that reaches its server, here
+    // 127.0.0.1, and THIRD_PARTY may not name that address either
+    {
+        pcp_flow_t *any;
+
+        TEST((any = pcp_new_flow(ctx, Sock_pton("0.0.0.0:1235"), NULL, NULL,
+                                 IPPROTO_TCP, 100, NULL)) != NULL);
+        TEST(pcp_flow_set_3rd_party_opt(any, Sock_pton("127.0.0.1")) ==
+             PCP_ERR_BAD_ARGS);
+        TEST(any->third_party_option_present == 0);
+        // only MAP and PEER carry THIRD_PARTY; an ANNOUNCE ping does not
+        any->kd.operation = PCP_OPCODE_ANNOUNCE;
+        TEST(pcp_flow_set_3rd_party_opt(any, Sock_pton("192.0.2.5")) ==
+             PCP_ERR_BAD_ARGS);
+        TEST(any->third_party_option_present == 0);
+        any->kd.operation = PCP_OPCODE_MAP;
+        pcp_delete_flow(any);
+    }
+    // FILTER goes only into a MAP (f2), never a PEER (f1)
+    TEST(pcp_flow_set_filter_opt(NULL, Sock_pton("8.8.8.8:4444"), 120) ==
+         PCP_ERR_BAD_ARGS);
+    TEST(pcp_flow_set_filter_opt(f2, NULL, 120) == PCP_ERR_BAD_ARGS);
+    TEST(pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 120) ==
+         PCP_ERR_BAD_ARGS);
+    TEST(f1->filter_option_present == 0);
+    TEST(pcp_flow_set_filter_opt(f2, Sock_pton("8.8.8.8:4444"), 120) ==
+         PCP_ERR_SUCCESS);
+    TEST(f2->filter_option_present == 1);
 
     pcp_flow_set_lifetime(f1, 1000);
     TEST((f1->lifetime) >= 99);
@@ -118,6 +207,21 @@ int main(void) {
         ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
         TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
         TEST(pcp_add_server(ctx, Sock_pton("127.0.0.2:5351"), 2) == 1);
+        // a refused PREFER_FAILURE leaves the flow for every server unchanged
+        {
+            struct sockaddr_storage peer;
+            pcp_flow_t *fp;
+
+            TEST(sock_pton("127.0.0.3:4321", (struct sockaddr *)&peer) == 0);
+            TEST((fp = pcp_new_flow(ctx, (struct sockaddr *)&internal,
+                                    (struct sockaddr *)&peer, NULL, IPPROTO_TCP,
+                                    100, NULL)) != NULL);
+            TEST(fp->next_child != NULL);
+            TEST(pcp_flow_set_prefer_failure_opt(fp) == PCP_ERR_BAD_ARGS);
+            TEST(fp->pfailure_option_present == 0);
+            TEST(fp->next_child->pfailure_option_present == 0);
+            pcp_delete_flow(fp);
+        }
         TEST((f1 = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL, NULL,
                                 IPPROTO_TCP, 100, NULL)) != NULL);
         TEST(f1->next_child != NULL);
@@ -196,21 +300,27 @@ int main(void) {
         TEST(f1->filter_prefix == 128);
 
         // invalid input leaves the flow unchanged
-        pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 33);
+        TEST(pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 33) ==
+             PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
         TEST(!IN6_IS_ADDR_V4MAPPED(&f1->filter_ip));
-        pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 95);
+        TEST(pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 95) ==
+             PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
-        pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 129);
+        TEST(pcp_flow_set_filter_opt(f1, Sock_pton("8.8.8.8:4444"), 129) ==
+             PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
-        pcp_flow_set_filter_opt(f1, Sock_pton("[2001:db8::1]:4444"), 200);
+        TEST(pcp_flow_set_filter_opt(f1, Sock_pton("[2001:db8::1]:4444"),
+                                     200) == PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
-        pcp_flow_set_filter_opt(f1, NULL, 12);
+        TEST(pcp_flow_set_filter_opt(f1, NULL, 12) == PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
-        pcp_flow_set_filter_opt(NULL, Sock_pton("8.8.8.8:4444"), 12);
+        TEST(pcp_flow_set_filter_opt(NULL, Sock_pton("8.8.8.8:4444"), 12) ==
+             PCP_ERR_BAD_ARGS);
         memset(&unspec, 0, sizeof(unspec));
         unspec.ss_family = AF_UNSPEC;
-        pcp_flow_set_filter_opt(f1, (struct sockaddr *)&unspec, 12);
+        TEST(pcp_flow_set_filter_opt(f1, (struct sockaddr *)&unspec, 12) ==
+             PCP_ERR_BAD_ARGS);
         TEST(f1->filter_prefix == 128);
         TEST(!IN6_IS_ADDR_V4MAPPED(&f1->filter_ip));
 
@@ -218,7 +328,8 @@ int main(void) {
         TEST(f1->next_child->next_child == NULL);
         TEST((f2 = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1235"), NULL, NULL,
                                 IPPROTO_TCP, 100, NULL)) != NULL);
-        pcp_flow_set_filter_opt(f2, Sock_pton("8.8.8.8:4444"), 64);
+        TEST(pcp_flow_set_filter_opt(f2, Sock_pton("8.8.8.8:4444"), 64) ==
+             PCP_ERR_BAD_ARGS);
         TEST(f2->filter_option_present == 0);
     }
 
