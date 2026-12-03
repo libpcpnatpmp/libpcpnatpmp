@@ -16,6 +16,7 @@ check_PROGRAMS = test_server_restart \
                  test_pcp_client_db \
                  test_pcp_api \
                  test_result_codes \
+                 test_prefer_failure_response \
                  test_pcp_cli_nonce \
                  test_sock_ntop \
                  test_pcp_logger \
@@ -23,7 +24,8 @@ check_PROGRAMS = test_server_restart \
                  test_server_reping \
                  test_error_lifetime \
                  test_short_error_wait \
-                 test_multicast_announce
+                 test_multicast_announce \
+                 test_filter_close
 
 noinst_HEADERS = test_macro.h test_pcp_server_helper.h test_process_helper.h
 
@@ -54,6 +56,10 @@ test_pcp_server_LDFLAGS = -static
 test_multicast_announce_SOURCES = test_multicast_announce.c
 test_multicast_announce_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_multicast_announce_LDFLAGS = -static
+
+test_filter_close_SOURCES = test_filter_close.c
+test_filter_close_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_filter_close_LDFLAGS = -static
 
 test_server_restart_SOURCES = test_server_restart.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_server_restart_LDADD = $(top_builddir)/lib/libpcpnatpmp.la -lpthread
@@ -90,6 +96,10 @@ test_pcp_api_LDFLAGS = -static
 test_result_codes_SOURCES = test_result_codes.c
 test_result_codes_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_result_codes_LDFLAGS = -static
+
+test_prefer_failure_response_SOURCES = test_prefer_failure_response.c
+test_prefer_failure_response_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_prefer_failure_response_LDFLAGS = -static
 
 test_pcp_cli_client_SOURCES = test_pcp_cli_client.c $(TEST_PROCESS_HELPER_SOURCES) $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_pcp_cli_client_CPPFLAGS = $(AM_CPPFLAGS) -DPCP_CLI_CLIENT_EXE=\"$(abs_top_builddir)/cli-client/pcpnatpmpc$(EXEEXT)\" -DPCP_TEST_SERVER_EXE=\"$(abs_top_builddir)/test-server/pcp-server$(EXEEXT)\"
