@@ -70,27 +70,19 @@ int main(void) {
         msg.pcp_msg_len = sizeof(natpmp_a) - 1;
         TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
 
-        natpmp_a.ver++;
-        memset(&msg, 0, sizeof(msg));
-        memcpy(&msg.pcp_msg_buffer, &natpmp_a, sizeof(natpmp_a));
-        msg.pcp_msg_len = sizeof(natpmp_a);
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+        // the same octets as PCP versions 1 and 2: too short for NAT-PMP
+        // MAP, a PCP response header with result 11
+        for (natpmp_a.ver = 1; natpmp_a.ver <= 2; natpmp_a.ver++) {
+            memset(&msg, 0, sizeof(msg));
+            memcpy(&msg.pcp_msg_buffer, &natpmp_a, sizeof(natpmp_a));
+            msg.pcp_msg_len = sizeof(natpmp_a);
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
 
-        msg.pcp_msg_len = sizeof(pcp_response_t);
-        TEST(parse_response(&msg) == PCP_ERR_SUCCESS);
-        TEST(msg.recv_version == 1);
-        TEST(msg.recv_result == 11);
-
-        natpmp_a.ver++;
-        memset(&msg, 0, sizeof(msg));
-        memcpy(&msg.pcp_msg_buffer, &natpmp_a, sizeof(natpmp_a));
-        msg.pcp_msg_len = sizeof(natpmp_a);
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-
-        msg.pcp_msg_len = sizeof(pcp_response_t);
-        TEST(parse_response(&msg) == PCP_ERR_SUCCESS);
-        TEST(msg.recv_version == 2);
-        TEST(msg.recv_result == 11);
+            msg.pcp_msg_len = sizeof(pcp_response_t);
+            TEST(parse_response(&msg) == PCP_ERR_SUCCESS);
+            TEST(msg.recv_version == natpmp_a.ver);
+            TEST(msg.recv_result == 11);
+        }
 
         memset(&msg, 0, sizeof(msg));
         memcpy(&msg.pcp_msg_buffer, &natpmp_mt, sizeof(natpmp_mt));
@@ -181,6 +173,7 @@ int main(void) {
     { // TEST validate MSG
         pcp_recv_msg_t msg;
         pcp_response_t *resp = (pcp_response_t *)msg.pcp_msg_buffer;
+        size_t len;
 
         memset(&msg, 0, sizeof(msg));
         resp->r_opcode = 0x81;
@@ -208,33 +201,23 @@ int main(void) {
         resp->r_opcode = 0x7f;
         TEST(!validate_pcp_msg(&msg));
 
-        resp->r_opcode = 0x81;
-        msg.pcp_msg_len = sizeof(pcp_response_t) - 1;
-        resp->ver = 1;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->ver = 2;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->r_opcode = 0x82;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->ver = 1;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->r_opcode = 0x83;
-        resp->ver = 2;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-
-        resp->r_opcode = 0x81;
-        msg.pcp_msg_len = sizeof(pcp_response_t) + 1;
-        resp->ver = 1;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->ver = 2;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->r_opcode = 0x82;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->ver = 1;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
-        resp->r_opcode = 0x83;
-        resp->ver = 2;
-        TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+        // a header one octet short or long, for each opcode and version
+        for (len = sizeof(pcp_response_t) - 1;
+             len <= sizeof(pcp_response_t) + 1; len += 2) {
+            resp->r_opcode = 0x81;
+            msg.pcp_msg_len = len;
+            resp->ver = 1;
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+            resp->ver = 2;
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+            resp->r_opcode = 0x82;
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+            resp->ver = 1;
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+            resp->r_opcode = 0x83;
+            resp->ver = 2;
+            TEST(parse_response(&msg) != PCP_ERR_SUCCESS);
+        }
 
         msg.pcp_msg_len = sizeof(pcp_response_t);
         resp->r_opcode = 0x84;

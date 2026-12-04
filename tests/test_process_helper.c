@@ -55,6 +55,19 @@ static int append_bytes(char **buffer, size_t *length, size_t *capacity,
     return 0;
 }
 
+// `buffer`, or an empty string if nothing was read into it; NULL if out of
+// memory.
+static char *or_empty_string(char *buffer) {
+    if (buffer == NULL) {
+        buffer = (char *)malloc(1);
+        if (buffer == NULL) {
+            return NULL;
+        }
+        buffer[0] = '\0';
+    }
+    return buffer;
+}
+
 #ifdef WIN32
 static char *build_command_line(int argc, char *argv[]) {
     size_t i;
@@ -166,17 +179,21 @@ static char *read_handle_all(HANDLE handle) {
         }
     }
 
-    if (buffer == NULL) {
-        buffer = (char *)malloc(1);
-        if (buffer == NULL) {
-            return NULL;
-        }
-        buffer[0] = '\0';
-    }
-
-    return buffer;
+    return or_empty_string(buffer);
 }
 #else
+// The exit code of a child with waitpid() status `status`: a child killed by
+// a signal gets 128 plus the signal number, as a shell reports it.
+static int status_exit_code(int status) {
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return -1;
+}
+
 static char *read_fd_all(int fd) {
     char chunk[256];
     char *buffer = NULL;
@@ -202,15 +219,7 @@ static char *read_fd_all(int fd) {
         }
     }
 
-    if (buffer == NULL) {
-        buffer = (char *)malloc(1);
-        if (buffer == NULL) {
-            return NULL;
-        }
-        buffer[0] = '\0';
-    }
-
-    return buffer;
+    return or_empty_string(buffer);
 }
 #endif
 
@@ -383,13 +392,7 @@ int test_process_try_wait(test_process_t *process, int *exited,
     }
 
     process->has_exit_code = 1;
-    if (WIFEXITED(status)) {
-        process->exit_code = WEXITSTATUS(status);
-    } else if (WIFSIGNALED(status)) {
-        process->exit_code = 128 + WTERMSIG(status);
-    } else {
-        process->exit_code = -1;
-    }
+    process->exit_code = status_exit_code(status);
 #endif
 
     *exited = 1;
@@ -420,13 +423,7 @@ int test_process_finish(test_process_t *process,
             return -1;
         }
         process->has_exit_code = 1;
-        if (WIFEXITED(status)) {
-            process->exit_code = WEXITSTATUS(status);
-        } else if (WIFSIGNALED(status)) {
-            process->exit_code = 128 + WTERMSIG(status);
-        } else {
-            process->exit_code = -1;
-        }
+        process->exit_code = status_exit_code(status);
 #endif
     }
 

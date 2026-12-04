@@ -193,23 +193,11 @@ static server_run_result_t run_server_main(int argc, char **argv) {
 }
 
 static char *read_file(const char *path) {
-    FILE *file;
-    long size;
+    FILE *file = fopen(path, "rb");
     char *buffer;
 
-    file = fopen(path, "rb");
     TEST(file != NULL);
-    TEST(fseek(file, 0, SEEK_END) == 0);
-    size = ftell(file);
-    TEST(size >= 0);
-    TEST(fseek(file, 0, SEEK_SET) == 0);
-
-    buffer = (char *)malloc((size_t)size + 1);
-    TEST(buffer != NULL);
-    if (size > 0) {
-        TEST(fread(buffer, 1, (size_t)size, file) == (size_t)size);
-    }
-    buffer[size] = '\0';
+    buffer = read_stream(file);
     fclose(file);
     return buffer;
 }

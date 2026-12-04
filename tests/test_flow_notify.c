@@ -142,6 +142,21 @@ static int select_loop(pcp_ctx_t *ctx, test_pcp_server_sequence_t *sequence) {
     }
 }
 
+// Starts the bundled server at `address`:5351, answering one request with
+// `result` and external address 10.20.30.40.
+static void start_server(test_pcp_server_sequence_t *sequence,
+                         test_pcp_server_config_t *config, const char *address,
+                         uint8_t result) {
+    test_pcp_server_config_init(config);
+    config->server_port = "5351";
+    config->server_address = address;
+    config->server_info.default_result_code = result;
+    config->server_info.end_after_recv = 1;
+    inet_pton(AF_INET6, "::ffff:10.20.30.40", &config->server_info.ext_ip);
+    test_pcp_server_sequence_init(sequence, config, 1);
+    test_sleep_ms(100);
+}
+
 int main(int argc, char *argv[] UNUSED) {
     struct sockaddr_storage destination;
     struct sockaddr_storage source;
@@ -157,15 +172,7 @@ int main(int argc, char *argv[] UNUSED) {
 
     pcp_log_level = argc > 1 ? PCP_LOGLVL_DEBUG : 1;
 
-    test_pcp_server_config_init(&server_config);
-    server_config.server_port = "5351";
-    server_config.server_address = "0.0.0.0";
-    server_config.server_info.default_result_code = 0;
-    server_config.server_info.end_after_recv = 1;
-    inet_pton(AF_INET6, "::ffff:10.20.30.40",
-              &server_config.server_info.ext_ip);
-    test_pcp_server_sequence_init(&server_sequence, &server_config, 1);
-    test_sleep_ms(100);
+    start_server(&server_sequence, &server_config, "0.0.0.0", 0);
 
     ctx = pcp_init(0, NULL);
 
@@ -195,15 +202,7 @@ int main(int argc, char *argv[] UNUSED) {
     test_sleep_ms(100);
 
 #ifdef PCP_USE_IPV6_SOCKET
-    test_pcp_server_config_init(&server_config);
-    server_config.server_port = "5351";
-    server_config.server_address = "::1";
-    server_config.server_info.default_result_code = 3;
-    server_config.server_info.end_after_recv = 1;
-    inet_pton(AF_INET6, "::ffff:10.20.30.40",
-              &server_config.server_info.ext_ip);
-    test_pcp_server_sequence_init(&server_sequence, &server_config, 1);
-    test_sleep_ms(100);
+    start_server(&server_sequence, &server_config, "::1", 3);
 
     ctx = pcp_init(0, NULL);
     pcp_add_server(ctx, Sock_pton("[::1]:5351"), 2);
