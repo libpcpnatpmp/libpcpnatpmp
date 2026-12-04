@@ -32,6 +32,19 @@ int test_pcp_server_sequence_is_active(
     const test_pcp_server_sequence_t *sequence);
 pcp_fstate_e test_pcp_wait_with_servers(pcp_flow_t *flow, int timeout_ms,
                                         test_pcp_server_sequence_t *sequence);
+// Starts the bundled server of `config` in `sequence`, and a client of it at
+// 127.0.0.1 without autodiscovery.
+pcp_ctx_t *test_pcp_start_client(test_pcp_server_sequence_t *sequence,
+                                 const test_pcp_server_config_t *config);
+
+// A flow from `source` to `destination` (MAP if its address is 0.0.0.0,
+// else PEER) succeeds within 3 s of the servers in `sequence`; the flow is
+// then closed and deleted.
+int test_pcp_flow_succeeds(pcp_ctx_t *ctx, struct sockaddr *source,
+                           struct sockaddr *destination, struct sockaddr *ext,
+                           uint8_t protocol, uint32_t lifetime,
+                           test_pcp_server_sequence_t *sequence);
+
 void test_sleep_ms(int timeout_ms);
 
 #endif /* TEST_PCP_SERVER_HELPER_H_ */

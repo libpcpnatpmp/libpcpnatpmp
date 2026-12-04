@@ -38,78 +38,6 @@
 #define KRED "\x1B[31m"
 #define KGRN "\x1B[32m"
 
-static pcp_fstate_e test_wait(pcp_flow_t *flow, int timeout,
-                              test_pcp_server_sequence_t *sequence) {
-    fd_set read_fds;
-    int fdmax;
-    PCP_SOCKET sock;
-    struct timeval tout_end;
-    struct timeval tout_select;
-    int nflow_exit_states = pcp_eval_flow_state(flow, NULL);
-    pcp_ctx_t *ctx = flow->ctx;
-
-    gettimeofday(&tout_end, NULL);
-    tout_end.tv_usec += (timeout * 1000) % 1000000;
-    tout_end.tv_sec += tout_end.tv_usec / 1000000;
-    tout_end.tv_usec = tout_end.tv_usec % 1000000;
-    tout_end.tv_sec += timeout / 1000;
-
-    fdmax = 0;
-
-    FD_ZERO(&read_fds);
-
-    // main loop
-    for (;;) {
-        pcp_fstate_e ret_state;
-
-        // check expiration of wait timeout
-        struct timeval ctv;
-        gettimeofday(&ctv, NULL);
-        if ((timeval_subtract(&tout_select, &tout_end, &ctv)) ||
-            ((tout_select.tv_sec == 0) && (tout_select.tv_usec == 0)) ||
-            (tout_select.tv_sec < 0)) {
-            return pcp_state_processing;
-        }
-
-        if (sequence && test_pcp_server_sequence_pulse(sequence, 0) < 0) {
-            return pcp_state_failed;
-        }
-        // process all events and get timeout value for next select
-        pcp_pulse(ctx, &tout_select);
-        if (sequence && test_pcp_server_sequence_pulse(sequence, 0) < 0) {
-            return pcp_state_failed;
-        }
-
-        // check flow for reaching one of exit from wait states
-        // (also handles case when flow is MAP for 0.0.0.0)
-        if (pcp_eval_flow_state(flow, &ret_state) > nflow_exit_states) {
-            return ret_state;
-        }
-
-        if (sequence && test_pcp_server_sequence_is_active(sequence)) {
-            struct timeval server_slice;
-            server_slice.tv_sec = 0;
-            server_slice.tv_usec = 100000;
-            if (timeval_comp(&server_slice, &tout_select) < 0) {
-                tout_select = server_slice;
-            }
-        }
-
-        FD_ZERO(&read_fds);
-        sock = pcp_get_socket(ctx);
-        if (sock > INT_MAX - 1) {
-            return pcp_state_failed;
-        }
-        fdmax = (int)sock;
-        FD_SET(fdmax, &read_fds);
-        fdmax++;
-
-        select(fdmax, &read_fds, NULL, NULL, &tout_select);
-    }
-
-    return pcp_state_succeeded;
-}
-
 int main(int argc, char *argv[] UNUSED) {
 
     struct sockaddr_in destination_ip4;
@@ -184,8 +112,8 @@ int main(int argc, char *argv[] UNUSED) {
 
     while ((cur_time = time(NULL)) < finish_time) {
 
-        switch (test_wait(flow, (int)(finish_time - cur_time + 1) * 1000,
-                          &server_sequence)) {
+        switch (test_pcp_wait_with_servers(
+            flow, (int)(finish_time - cur_time + 1) * 1000, &server_sequence)) {
         case pcp_state_processing:
             printf("\nFlow signaling timed out.\n" KNRM);
             break;

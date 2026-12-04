@@ -33,6 +33,7 @@
 
 #include "pcp_client_db.h"
 #include "pcp_logger.h"
+#include "pcp_msg_structs.h"
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include <assert.h>
@@ -46,20 +47,57 @@
 #define EMPTY 0xFFFFFFFF
 #define PCP_INIT_SERVER_COUNT 5
 
-static uint32_t compute_flow_key(struct flow_key_data *kd) {
-    uint32_t h = 0;
-    uint8_t *k = (uint8_t *)(kd + 1);
+// Folds `len` octets into the hash `h`.
+static uint32_t hash_bytes(uint32_t h, const void *data, size_t len) {
+    const uint8_t *k = (const uint8_t *)data;
 
-    while ((void *)(k--) != (void *)kd) {
-        uint32_t ho = h & 0xff000000;
-        h = h << 8;
-        h = h ^ (ho >> 24);
-        h = h ^ *k;
+    while (len--) {
+        h = (h << 8) ^ (h >> 24) ^ *k++;
+    }
+    return h;
+}
+
+// The key is hashed and compared member by member: its padding octets
+// are unspecified, so two keys for one flow may differ in them.
+static int is_map_or_peer(const struct flow_key_data *kd) {
+    return kd->operation == PCP_OPCODE_MAP || kd->operation == PCP_OPCODE_PEER;
+}
+
+static uint32_t compute_flow_key(const struct flow_key_data *kd) {
+    uint32_t h = 0;
+
+    h = hash_bytes(h, &kd->operation, sizeof(kd->operation));
+    h = hash_bytes(h, &kd->src_ip, sizeof(kd->src_ip));
+    h = hash_bytes(h, &kd->pcp_server_ip, sizeof(kd->pcp_server_ip));
+    h = hash_bytes(h, &kd->scope_id, sizeof(kd->scope_id));
+    h = hash_bytes(h, &kd->nonce, sizeof(kd->nonce));
+    if (is_map_or_peer(kd)) {
+        const struct mp_keydata *mp = &kd->map_peer;
+
+        h = hash_bytes(h, &mp->protocol, sizeof(mp->protocol));
+        h = hash_bytes(h, &mp->src_port, sizeof(mp->src_port));
+        h = hash_bytes(h, &mp->dst_ip, sizeof(mp->dst_ip));
+        h = hash_bytes(h, &mp->dst_port, sizeof(mp->dst_port));
     }
 
     h = (h * 0x9E3779B9) >> (32 - FLOW_HASH_BITS);
 
     return h;
+}
+
+static int flow_key_equal(const struct flow_key_data *a,
+                          const struct flow_key_data *b) {
+    if (a->operation != b->operation || a->scope_id != b->scope_id ||
+        !IN6_ARE_ADDR_EQUAL(&a->src_ip, &b->src_ip) ||
+        !IN6_ARE_ADDR_EQUAL(&a->pcp_server_ip, &b->pcp_server_ip) ||
+        memcmp(&a->nonce, &b->nonce, sizeof(a->nonce)) != 0) {
+        return 0;
+    }
+    return !is_map_or_peer(a) ||
+           (a->map_peer.protocol == b->map_peer.protocol &&
+            a->map_peer.src_port == b->map_peer.src_port &&
+            IN6_ARE_ADDR_EQUAL(&a->map_peer.dst_ip, &b->map_peer.dst_ip) &&
+            a->map_peer.dst_port == b->map_peer.dst_port);
 }
 
 pcp_flow_t *pcp_create_flow(pcp_server_t *s, struct flow_key_data *fkd) {
@@ -164,7 +202,33 @@ pcp_errno pcp_db_add_flow(pcp_flow_t *f) {
     return PCP_ERR_SUCCESS;
 }
 
-pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
+// THIRD_PARTY is mandatory to process, and a success response includes
+// every option the server processed (RFC 6887 section 7.3); a mapping
+// update for a THIRD_PARTY mapping carries it too (section 14.2). Flows of
+// different internal hosts can share a lookup key, and only the option
+// tells their success responses apart: a success matches a flow only with
+// the flow's THIRD_PARTY address, or without the option for a flow that
+// has none.
+static int matches_response_options(const pcp_flow_t *f,
+                                    const pcp_recv_msg_t *msg) {
+    if (!msg || msg->recv_version == 0 || msg->recv_result != PCP_RES_SUCCESS ||
+        (msg->kd.operation != PCP_OPCODE_MAP &&
+         msg->kd.operation != PCP_OPCODE_PEER)) {
+        return 1;
+    }
+
+    if (!(msg->opt_flags & optf_3rd_party)) {
+        return !f->third_party_option_present;
+    }
+
+    return f->third_party_option_present &&
+           IN6_ARE_ADDR_EQUAL(&msg->third_party_ip, &f->third_party_ip);
+}
+
+// The flow of server `s` with key `fkd`; with a response `msg`, the first
+// such flow the response's options match.
+static pcp_flow_t *find_flow(struct flow_key_data *fkd, pcp_server_t *s,
+                             const pcp_recv_msg_t *msg) {
     pcp_flow_t **fdb;
     uint32_t bucket;
     uint32_t pcp_server_index;
@@ -179,12 +243,21 @@ pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
     for (fdb = &s->ctx->pcp_db.flows[bucket]; (*fdb) != NULL;
          fdb = &(*fdb)->next) {
         if (((*fdb)->pcp_server_indx == pcp_server_index) &&
-            (0 == memcmp(fkd, &(*fdb)->kd, sizeof(*fkd)))) {
+            flow_key_equal(fkd, &(*fdb)->kd) &&
+            matches_response_options(*fdb, msg)) {
             return *fdb;
         }
     }
 
     return NULL;
+}
+
+pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
+    return find_flow(fkd, s, NULL);
+}
+
+pcp_flow_t *pcp_get_flow_for_response(pcp_recv_msg_t *msg, pcp_server_t *s) {
+    return find_flow(&msg->kd, s, msg);
 }
 
 pcp_errno pcp_db_rem_flow(pcp_flow_t *f) {

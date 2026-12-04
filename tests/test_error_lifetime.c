@@ -52,11 +52,7 @@ static void check_error_lifetime(uint32_t lifetime) {
     server_config.server_address = "0.0.0.0";
     server_config.server_info.default_result_code = PCP_RES_NOT_AUTHORIZED;
     server_config.server_info.end_after_recv = 1;
-    test_pcp_server_sequence_init(&server_sequence, &server_config, 1);
-    test_sleep_ms(100);
-
-    ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
-    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
+    ctx = test_pcp_start_client(&server_sequence, &server_config);
 
     sock_pton("127.0.0.1:1235", (struct sockaddr *)&source);
     before = time(NULL);
