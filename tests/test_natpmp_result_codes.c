@@ -33,22 +33,6 @@
 // the port of the scripted server
 static int server_port;
 
-static void answer_announce(PCP_SOCKET server,
-                            const struct sockaddr_storage *to, uint16_t result,
-                            uint8_t external_ip_octet) {
-    uint8_t resp[12] = {0};
-    uint32_t epoch = htonl(1000);
-    uint16_t code = htons(result);
-
-    resp[1] = 0x80 | NATPMP_OPCODE_ANNOUNCE;
-    memcpy(resp + 2, &code, sizeof(code));
-    memcpy(resp + 4, &epoch, sizeof(epoch));
-    resp[8] = resp[9] = resp[10] = resp[11] = external_ip_octet;
-    TEST(sendto(server, (const char *)resp, sizeof(resp), 0,
-                (const struct sockaddr *)to,
-                SA_LEN((struct sockaddr *)to)) == sizeof(resp));
-}
-
 static void answer_map(PCP_SOCKET server, const uint8_t *req, int len,
                        const struct sockaddr_storage *to, uint16_t result) {
     uint8_t resp[16];
@@ -133,12 +117,13 @@ static void check_gateway(uint8_t version, uint16_t first_announce_result,
                 if (first_announce_result == 3 && announcements == 2) {
                     TEST(retry_advanced);
                 }
-                answer_announce(server, &client, result, result == 0 ? 9 : 0);
+                scripted_answer_announce(server, &client, result,
+                                         result == 0 ? 9 : 0);
                 announced = (result == 0);
             } else {
                 TEST(announced);
                 if (natpmp_code == 0) {
-                    answer_announce(server, &client, 3, 8);
+                    scripted_answer_announce(server, &client, 3, 8);
                 }
                 answer_map(server, req, got, &client, natpmp_code);
             }
