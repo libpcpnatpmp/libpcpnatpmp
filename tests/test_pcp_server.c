@@ -51,10 +51,6 @@
 
 typedef test_process_result_t server_run_result_t;
 
-#define TEST_PCP_SERVER_CLI_PORT "55490"
-#define TEST_PCP_SERVER_LOG_PORT "55491"
-#define TEST_PCP_SERVER_MALFORMED_PORT "55492"
-
 #ifndef WIN32
 static void check_reply_source(pcp_test_server_t *server, int family) {
     int client;
@@ -240,14 +236,17 @@ static void test_cli_invalid_args(void) {
 }
 
 static void test_cli_timeout_and_port(void) {
-    char *argv_timeout[] = {"pcp-server", "-p", TEST_PCP_SERVER_CLI_PORT,
-                            "--timeout", "50"};
+    char port[8];
+    char *argv_timeout[] = {"pcp-server", "-p", port, "--timeout", "50"};
     char *argv_negative_timeout[] = {"pcp-server", "--timeout", "-500"};
     char *argv_bad_port[] = {"pcp-server", "-p", "-1", "--timeout", "50"};
     char *argv_default_port[] = {"pcp-server", "-p", "5351", "--timeout", "50"};
     char *argv_huge_port[] = {"pcp-server", "-p", "5555555555", "--timeout",
                               "50"};
-    server_run_result_t result = run_server_main(
+    server_run_result_t result;
+
+    TEST(test_free_udp_port("0.0.0.0", port, sizeof(port)) == 0);
+    result = run_server_main(
         (int)(sizeof(argv_timeout) / sizeof(argv_timeout[0])), argv_timeout);
 
     TEST(result.exit_code == 0);
@@ -374,8 +373,8 @@ static void copy_log_file_path(server_info_t *server_info, const char *path) {
     memcpy(server_info->log_file, path, len + 1);
 }
 
-static void run_logged_flow_case(const char *log_path, const char *server_port,
-                                 uint8_t version, struct sockaddr *source,
+static void run_logged_flow_case(const char *log_path, uint8_t version,
+                                 struct sockaddr *source,
                                  struct sockaddr *destination,
                                  struct sockaddr *ext,
                                  void (*flow_setup)(pcp_flow_t *),
@@ -385,7 +384,9 @@ static void run_logged_flow_case(const char *log_path, const char *server_port,
     test_pcp_server_sequence_t server_sequence;
     test_pcp_server_config_t server_config;
     char *log_contents;
+    char server_port[8];
 
+    TEST(test_free_udp_port("0.0.0.0", server_port, sizeof(server_port)) == 0);
     remove_log_file(log_path);
     test_pcp_server_config_init(&server_config);
     server_config.server_port = server_port;
@@ -514,32 +515,25 @@ static void test_log_file_cases(void) {
     sock_pton("127.0.0.1:8888", (struct sockaddr *)&destination);
     sock_pton("0.0.0.0:5678", (struct sockaddr *)&suggested_ext);
 
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 1,
-                         (struct sockaddr *)&source, NULL, NULL, NULL, map_v1);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL, NULL, NULL, map_v2);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 1,
-                         (struct sockaddr *)&source,
+    run_logged_flow_case("test_pcp_server.log", 1, (struct sockaddr *)&source,
+                         NULL, NULL, NULL, map_v1);
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, NULL, NULL, map_v2);
+    run_logged_flow_case("test_pcp_server.log", 1, (struct sockaddr *)&source,
                          (struct sockaddr *)&destination, NULL, NULL, peer_v1);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source,
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
                          (struct sockaddr *)&destination, NULL, NULL, peer_v2);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL,
-                         (struct sockaddr *)&suggested_ext,
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, (struct sockaddr *)&suggested_ext,
                          setup_prefer_failure, prefer_failure);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL, NULL, setup_filter,
-                         filter);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL, NULL,
-                         setup_filter_v4mapped, filter_v4mapped);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL, NULL,
-                         setup_filter_remove_v4, filter_remove_v4);
-    run_logged_flow_case("test_pcp_server.log", TEST_PCP_SERVER_LOG_PORT, 2,
-                         (struct sockaddr *)&source, NULL, NULL,
-                         setup_filter_v6, filter_v6);
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, NULL, setup_filter, filter);
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, NULL, setup_filter_v4mapped, filter_v4mapped);
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, NULL, setup_filter_remove_v4, filter_remove_v4);
+    run_logged_flow_case("test_pcp_server.log", 2, (struct sockaddr *)&source,
+                         NULL, NULL, setup_filter_v6, filter_v6);
 }
 
 static void send_malformed_packet(const char *server_port) {
@@ -571,6 +565,7 @@ static void test_malformed_packet(void) {
     int saved_stdout;
     test_pcp_server_config_t server_config;
     pcp_test_server_t server;
+    char port[8];
     char *stdout_data;
 
     stdout_capture = tmpfile();
@@ -581,15 +576,16 @@ static void test_malformed_packet(void) {
     fflush(stdout);
     TEST(DUP2(FILENO(stdout_capture), stdout_fd) >= 0);
 
+    TEST(test_free_udp_port("127.0.0.1", port, sizeof(port)) == 0);
     test_pcp_server_config_init(&server_config);
-    server_config.server_port = TEST_PCP_SERVER_MALFORMED_PORT;
+    server_config.server_port = port;
     server_config.server_address = "127.0.0.1";
     server_config.server_info.end_after_recv = 1;
     TEST(pcp_test_server_start(&server, server_config.server_port,
                                server_config.server_address,
                                &server_config.server_info) == 0);
 
-    send_malformed_packet(TEST_PCP_SERVER_MALFORMED_PORT);
+    send_malformed_packet(port);
     TEST(pcp_test_server_pulse(&server, 1000) == 1);
     if (pcp_test_server_is_running(&server)) {
         pcp_test_server_stop(&server);
