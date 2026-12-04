@@ -11,6 +11,8 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcp_flow_info_t.pcp_version`: the protocol version spoken with the flow's
   server, so a client can tell a PCP mapping from a NAT-PMP one (version 0).
 - `pcp_set_restart_delay()`: the longest random wait before re-sending after a server restart (default 5000 ms, 0 turns it off).
+- `pcp_set_response_timeout()`: how long a server that does not answer is given from the first request before its flows fail (default 10000 ms; 0 resends until the server answers, for NAT-PMP and PCP alike).
+- `pcpnatpmpc` says why a flow failed: the result code the server refused it with, or that there was none because the server did not answer or the request could not be sent.
 
 ### Fixed
 
@@ -46,6 +48,8 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - A client that could not have port 5350, because another client on the host had it, never received restart announcements, which servers send to 5350 only. It now listens on 5350 on a socket of its own, bound to the group address and shared with other programs.
 - Requests went out from port 5350, the announcement port, or the next free port, so a second client on the host sent from 5351, the server port. They now go out from a port the system picks, as RFC 6887 section 8.1 asks; builds without the separate announcement listener (Windows, or a socket the application supplies) keep 5350.
 - After a server restart every client of it re-sent its mappings at once. A client now waits a random time of up to 5 seconds first (RFC 6887, 14.2.1).
+- NAT-PMP requests were retried on PCP's schedule, first after 3 s and only three times. They now follow RFC 6886, 3.1: first after 250 ms, doubling, up to nine requests.
+- PCP requests and pings gave up after three tries, about 23 s. They now follow RFC 6887, 8.1.1, with no limit on tries and waits growing to 1024 s, bounded by the response timeout.
 
 ## [1.0.0] - 2026-05-14
 

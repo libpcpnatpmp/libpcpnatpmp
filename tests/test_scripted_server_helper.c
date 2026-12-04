@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pcp_msg_structs.h"
 #include "pcp_utils.h"
 #include "test_macro.h"
 #include "unp.h"
@@ -117,6 +118,20 @@ void scripted_server_send(PCP_SOCKET server, const uint8_t *resp, size_t len,
     TEST(sendto(server, (const char *)resp, (int)len, 0,
                 (const struct sockaddr *)to,
                 SA_LEN((struct sockaddr *)to)) == (int)len);
+}
+
+void scripted_answer_announce(PCP_SOCKET server,
+                              const struct sockaddr_storage *to,
+                              uint16_t result, uint8_t external_ip_octet) {
+    uint8_t resp[12] = {0};
+    uint32_t epoch = htonl(1000);
+    uint16_t code = htons(result);
+
+    resp[1] = 0x80 | NATPMP_OPCODE_ANNOUNCE;
+    memcpy(resp + 2, &code, sizeof(code));
+    memcpy(resp + 4, &epoch, sizeof(epoch));
+    resp[8] = resp[9] = resp[10] = resp[11] = external_ip_octet;
+    scripted_server_send(server, resp, sizeof(resp), to);
 }
 
 pcp_flow_info_t scripted_flow_info(pcp_flow_t *flow) {

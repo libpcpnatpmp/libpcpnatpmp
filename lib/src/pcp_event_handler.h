@@ -45,6 +45,12 @@
 #define PCP_EPOCH_CHECK_S 600
 #endif
 
+/* Default time to give a server that does not answer, in ms, from the
+ * first request; see pcp_set_response_timeout() */
+#ifndef PCP_RESPONSE_TIMEOUT_MS
+#define PCP_RESPONSE_TIMEOUT_MS 10000
+#endif
+
 typedef enum {
     pfs_any = -1,
     pfs_idle = 0,
