@@ -845,13 +845,13 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
             S6_ADDR32(&msg->assigned_ext_ip)[1] = 0;
             S6_ADDR32(&msg->assigned_ext_ip)[0] = 0;
 
-            f = pcp_get_flow(&msg->kd, s);
+            f = pcp_get_flow_for_response(msg, s);
         }
     } else {
-        f = pcp_get_flow(&msg->kd, s);
+        f = pcp_get_flow_for_response(msg, s);
     }
 #else
-    f = pcp_get_flow(&msg->kd, s);
+    f = pcp_get_flow_for_response(msg, s);
 #endif
 
     if (!f) {

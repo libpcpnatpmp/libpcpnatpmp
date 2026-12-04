@@ -57,6 +57,8 @@ add_executable (test_result_codes test_result_codes.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 add_executable (test_prefer_failure_response test_prefer_failure_response.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_third_party_response test_third_party_response.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 set (TEST_PCP_CLI_NONCE_SRC
     test_pcp_cli_nonce.c
     ${TEST_PROCESS_HELPER_SOURCES}
@@ -131,6 +133,7 @@ target_link_libraries (test_response_validation pcpnatpmp)
 target_link_libraries (test_natpmp_result_codes pcpnatpmp)
 target_link_libraries (test_result_codes pcpnatpmp)
 target_link_libraries (test_prefer_failure_response pcpnatpmp)
+target_link_libraries (test_third_party_response pcpnatpmp)
 target_link_libraries (test_pcp_cli_client pcpnatpmp)
 target_link_libraries (test_pcp_cli_nonce pcpnatpmp)
 target_link_libraries (test_pcp_client_db pcpnatpmp)
@@ -181,6 +184,7 @@ register_pcp_test (test_error_lifetime)
 register_pcp_test (test_short_error_wait)
 register_pcp_test (test_server_restart)
 register_pcp_test (test_sock_ntop)
+register_pcp_test (test_third_party_response)
 register_pcp_test (test_version_negotiation)
 
 if (NOT WIN32)

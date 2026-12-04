@@ -19,6 +19,7 @@ check_PROGRAMS = test_server_restart \
                  test_natpmp_result_codes \
                  test_result_codes \
                  test_prefer_failure_response \
+                 test_third_party_response \
                  test_pcp_cli_nonce \
                  test_sock_ntop \
                  test_pcp_logger \
@@ -112,6 +113,10 @@ test_result_codes_LDFLAGS = -static
 test_prefer_failure_response_SOURCES = test_prefer_failure_response.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_prefer_failure_response_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_prefer_failure_response_LDFLAGS = -static
+
+test_third_party_response_SOURCES = test_third_party_response.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
+test_third_party_response_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_third_party_response_LDFLAGS = -static
 
 test_pcp_cli_client_SOURCES = test_pcp_cli_client.c $(TEST_PROCESS_HELPER_SOURCES) $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_pcp_cli_client_CPPFLAGS = $(AM_CPPFLAGS) -DPCP_CLI_CLIENT_EXE=\"$(abs_top_builddir)/cli-client/pcpnatpmpc$(EXEEXT)\" -DPCP_TEST_SERVER_EXE=\"$(abs_top_builddir)/test-server/pcp-server$(EXEEXT)\"

@@ -33,6 +33,7 @@
 
 #include "pcp_client_db.h"
 #include "pcp_logger.h"
+#include "pcp_msg_structs.h"
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include <assert.h>
@@ -201,7 +202,33 @@ pcp_errno pcp_db_add_flow(pcp_flow_t *f) {
     return PCP_ERR_SUCCESS;
 }
 
-pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
+// THIRD_PARTY is mandatory to process, and a success response includes
+// every option the server processed (RFC 6887 section 7.3); a mapping
+// update for a THIRD_PARTY mapping carries it too (section 14.2). Flows of
+// different internal hosts can share a lookup key, and only the option
+// tells their success responses apart: a success matches a flow only with
+// the flow's THIRD_PARTY address, or without the option for a flow that
+// has none.
+static int matches_response_options(const pcp_flow_t *f,
+                                    const pcp_recv_msg_t *msg) {
+    if (!msg || msg->recv_version == 0 || msg->recv_result != PCP_RES_SUCCESS ||
+        (msg->kd.operation != PCP_OPCODE_MAP &&
+         msg->kd.operation != PCP_OPCODE_PEER)) {
+        return 1;
+    }
+
+    if (!(msg->opt_flags & optf_3rd_party)) {
+        return !f->third_party_option_present;
+    }
+
+    return f->third_party_option_present &&
+           IN6_ARE_ADDR_EQUAL(&msg->third_party_ip, &f->third_party_ip);
+}
+
+// The flow of server `s` with key `fkd`; with a response `msg`, the first
+// such flow the response's options match.
+static pcp_flow_t *find_flow(struct flow_key_data *fkd, pcp_server_t *s,
+                             const pcp_recv_msg_t *msg) {
     pcp_flow_t **fdb;
     uint32_t bucket;
     uint32_t pcp_server_index;
@@ -216,12 +243,21 @@ pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
     for (fdb = &s->ctx->pcp_db.flows[bucket]; (*fdb) != NULL;
          fdb = &(*fdb)->next) {
         if (((*fdb)->pcp_server_indx == pcp_server_index) &&
-            flow_key_equal(fkd, &(*fdb)->kd)) {
+            flow_key_equal(fkd, &(*fdb)->kd) &&
+            matches_response_options(*fdb, msg)) {
             return *fdb;
         }
     }
 
     return NULL;
+}
+
+pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
+    return find_flow(fkd, s, NULL);
+}
+
+pcp_flow_t *pcp_get_flow_for_response(pcp_recv_msg_t *msg, pcp_server_t *s) {
+    return find_flow(&msg->kd, s, msg);
 }
 
 pcp_errno pcp_db_rem_flow(pcp_flow_t *f) {
