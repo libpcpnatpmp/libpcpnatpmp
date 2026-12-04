@@ -205,6 +205,34 @@ static void test_pcp_flow_funcs(pcp_ctx_t *ctx) {
     TEST(cnt == 3);
 }
 
+// A MAP key whose padding octets are all `fill`.
+static void map_key(struct flow_key_data *kd, int fill) {
+    memset(kd, fill, sizeof(*kd));
+    kd->operation = PCP_OPCODE_MAP;
+    memset(&kd->src_ip, 0, sizeof(kd->src_ip));
+    memset(&kd->pcp_server_ip, 0, sizeof(kd->pcp_server_ip));
+    kd->scope_id = 0;
+    memset(&kd->nonce, 0, sizeof(kd->nonce));
+    kd->map_peer.protocol = IPPROTO_TCP;
+    kd->map_peer.src_port = htons(1234);
+    memset(&kd->map_peer.dst_ip, 0, sizeof(kd->map_peer.dst_ip));
+    kd->map_peer.dst_port = 0;
+}
+
+// Keys with the same members find the same flow, whatever their padding.
+static void test_flow_key_padding(pcp_ctx_t *ctx) {
+    struct flow_key_data zeroed, filled;
+    pcp_flow_t *f;
+
+    map_key(&zeroed, 0);
+    map_key(&filled, 0xff);
+    f = pcp_create_flow(get_pcp_server(ctx, 0), &zeroed);
+    TEST(f != NULL);
+    TEST(pcp_db_add_flow(f) == PCP_ERR_SUCCESS);
+    TEST(pcp_get_flow(&filled, get_pcp_server(ctx, 0)) == f);
+    TEST(pcp_delete_flow_intern(f) == PCP_ERR_SUCCESS);
+}
+
 int main(void) {
     pcp_ctx_t *ctx;
     PD_SOCKET_STARTUP();
@@ -213,6 +241,7 @@ int main(void) {
     TEST(ctx != NULL);
     test_pcp_server_functions(ctx);
     test_pcp_flow_funcs(ctx);
+    test_flow_key_padding(ctx);
 
     PD_SOCKET_CLEANUP();
     printf("Tests succeeded.\n\n");

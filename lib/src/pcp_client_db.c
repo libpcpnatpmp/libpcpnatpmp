@@ -46,20 +46,57 @@
 #define EMPTY 0xFFFFFFFF
 #define PCP_INIT_SERVER_COUNT 5
 
-static uint32_t compute_flow_key(struct flow_key_data *kd) {
-    uint32_t h = 0;
-    uint8_t *k = (uint8_t *)(kd + 1);
+// Folds `len` octets into the hash `h`.
+static uint32_t hash_bytes(uint32_t h, const void *data, size_t len) {
+    const uint8_t *k = (const uint8_t *)data;
 
-    while ((void *)(k--) != (void *)kd) {
-        uint32_t ho = h & 0xff000000;
-        h = h << 8;
-        h = h ^ (ho >> 24);
-        h = h ^ *k;
+    while (len--) {
+        h = (h << 8) ^ (h >> 24) ^ *k++;
+    }
+    return h;
+}
+
+// The key is hashed and compared member by member: its padding octets
+// are unspecified, so two keys for one flow may differ in them.
+static int is_map_or_peer(const struct flow_key_data *kd) {
+    return kd->operation == PCP_OPCODE_MAP || kd->operation == PCP_OPCODE_PEER;
+}
+
+static uint32_t compute_flow_key(const struct flow_key_data *kd) {
+    uint32_t h = 0;
+
+    h = hash_bytes(h, &kd->operation, sizeof(kd->operation));
+    h = hash_bytes(h, &kd->src_ip, sizeof(kd->src_ip));
+    h = hash_bytes(h, &kd->pcp_server_ip, sizeof(kd->pcp_server_ip));
+    h = hash_bytes(h, &kd->scope_id, sizeof(kd->scope_id));
+    h = hash_bytes(h, &kd->nonce, sizeof(kd->nonce));
+    if (is_map_or_peer(kd)) {
+        const struct mp_keydata *mp = &kd->map_peer;
+
+        h = hash_bytes(h, &mp->protocol, sizeof(mp->protocol));
+        h = hash_bytes(h, &mp->src_port, sizeof(mp->src_port));
+        h = hash_bytes(h, &mp->dst_ip, sizeof(mp->dst_ip));
+        h = hash_bytes(h, &mp->dst_port, sizeof(mp->dst_port));
     }
 
     h = (h * 0x9E3779B9) >> (32 - FLOW_HASH_BITS);
 
     return h;
+}
+
+static int flow_key_equal(const struct flow_key_data *a,
+                          const struct flow_key_data *b) {
+    if (a->operation != b->operation || a->scope_id != b->scope_id ||
+        !IN6_ARE_ADDR_EQUAL(&a->src_ip, &b->src_ip) ||
+        !IN6_ARE_ADDR_EQUAL(&a->pcp_server_ip, &b->pcp_server_ip) ||
+        memcmp(&a->nonce, &b->nonce, sizeof(a->nonce)) != 0) {
+        return 0;
+    }
+    return !is_map_or_peer(a) ||
+           (a->map_peer.protocol == b->map_peer.protocol &&
+            a->map_peer.src_port == b->map_peer.src_port &&
+            IN6_ARE_ADDR_EQUAL(&a->map_peer.dst_ip, &b->map_peer.dst_ip) &&
+            a->map_peer.dst_port == b->map_peer.dst_port);
 }
 
 pcp_flow_t *pcp_create_flow(pcp_server_t *s, struct flow_key_data *fkd) {
@@ -179,7 +216,7 @@ pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s) {
     for (fdb = &s->ctx->pcp_db.flows[bucket]; (*fdb) != NULL;
          fdb = &(*fdb)->next) {
         if (((*fdb)->pcp_server_indx == pcp_server_index) &&
-            (0 == memcmp(fkd, &(*fdb)->kd, sizeof(*fkd)))) {
+            flow_key_equal(fkd, &(*fdb)->kd)) {
             return *fdb;
         }
     }
