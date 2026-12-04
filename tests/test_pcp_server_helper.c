@@ -6,6 +6,8 @@
 
 #include "test_pcp_server_helper.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef WIN32
@@ -16,6 +18,8 @@
 
 #include "pcp_socket.h"
 #include "pcp_utils.h"
+#include "test_macro.h"
+#include "unp.h"
 #include <limits.h>
 
 static int start_next_server(test_pcp_server_sequence_t *sequence) {
@@ -137,10 +141,9 @@ pcp_fstate_e test_pcp_wait_with_servers(pcp_flow_t *flow, int timeout_ms,
     pcp_ctx_t *ctx = flow->ctx;
 
     gettimeofday(&tout_end, NULL);
-    tout_end.tv_usec += (timeout_ms * 1000) % 1000000;
-    tout_end.tv_sec += tout_end.tv_usec / 1000000;
-    tout_end.tv_usec %= 1000000;
     tout_end.tv_sec += timeout_ms / 1000;
+    tout_end.tv_usec += (timeout_ms % 1000) * 1000;
+    timeval_align(&tout_end);
 
     for (;;) {
         pcp_fstate_e ret_state;
@@ -148,9 +151,8 @@ pcp_fstate_e test_pcp_wait_with_servers(pcp_flow_t *flow, int timeout_ms,
         struct timeval server_slice;
 
         gettimeofday(&ctv, NULL);
-        if ((timeval_subtract(&tout_select, &tout_end, &ctv)) ||
-            ((tout_select.tv_sec == 0) && (tout_select.tv_usec == 0)) ||
-            (tout_select.tv_sec < 0)) {
+        // 1 once the deadline has passed
+        if (timeval_subtract(&tout_select, &tout_end, &ctv)) {
             return pcp_state_processing;
         }
 
@@ -185,6 +187,37 @@ pcp_fstate_e test_pcp_wait_with_servers(pcp_flow_t *flow, int timeout_ms,
 
         select(fdmax, &read_fds, NULL, NULL, &tout_select);
     }
+}
+
+pcp_ctx_t *test_pcp_start_client(test_pcp_server_sequence_t *sequence,
+                                 const test_pcp_server_config_t *config) {
+    char server[32];
+    pcp_ctx_t *ctx;
+
+    test_pcp_server_sequence_init(sequence, config, 1);
+    test_sleep_ms(100);
+    ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
+    TEST(snprintf(server, sizeof(server), "127.0.0.1:%s", config->server_port) <
+         (int)sizeof(server));
+    TEST(pcp_add_server(ctx, Sock_pton(server), 2) == 0);
+    return ctx;
+}
+
+int test_pcp_flow_succeeds(pcp_ctx_t *ctx, struct sockaddr *source,
+                           struct sockaddr *destination, struct sockaddr *ext,
+                           uint8_t protocol, uint32_t lifetime,
+                           test_pcp_server_sequence_t *sequence) {
+    pcp_flow_t *flow =
+        pcp_new_flow(ctx, source, destination, ext, protocol, lifetime, NULL);
+    int succeeded =
+        flow != NULL &&
+        test_pcp_wait_with_servers(flow, 3000, sequence) == pcp_state_succeeded;
+
+    if (flow) {
+        pcp_close_flow(flow);
+        pcp_delete_flow(flow);
+    }
+    return succeeded;
 }
 
 void test_sleep_ms(int timeout_ms) {
