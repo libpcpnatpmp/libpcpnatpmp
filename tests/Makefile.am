@@ -29,10 +29,12 @@ check_PROGRAMS = test_server_restart \
                  test_multicast_announce \
                  test_filter_close
 
-noinst_HEADERS = test_macro.h test_pcp_server_helper.h test_process_helper.h
+noinst_HEADERS = test_macro.h test_pcp_server_helper.h test_process_helper.h \
+                 test_scripted_server_helper.h
 
 TEST_PCP_SERVER_HELPER_SOURCES = test_pcp_server_helper.c ../test-server/pcp-server.c ../test-server/pcp-server.h
 TEST_PROCESS_HELPER_SOURCES = test_process_helper.c test_process_helper.h
+TEST_SCRIPTED_SERVER_HELPER_SOURCES = test_scripted_server_helper.c test_scripted_server_helper.h
 
 test_flow_notify_SOURCES = test_flow_notify.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_flow_notify_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
@@ -95,19 +97,19 @@ test_pcp_api_SOURCES = test_pcp_api.c
 test_pcp_api_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_pcp_api_LDFLAGS = -static
 
-test_response_validation_SOURCES = test_response_validation.c
+test_response_validation_SOURCES = test_response_validation.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_response_validation_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_response_validation_LDFLAGS = -static
 
-test_natpmp_result_codes_SOURCES = test_natpmp_result_codes.c
+test_natpmp_result_codes_SOURCES = test_natpmp_result_codes.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_natpmp_result_codes_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_natpmp_result_codes_LDFLAGS = -static
 
-test_result_codes_SOURCES = test_result_codes.c
+test_result_codes_SOURCES = test_result_codes.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_result_codes_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_result_codes_LDFLAGS = -static
 
-test_prefer_failure_response_SOURCES = test_prefer_failure_response.c
+test_prefer_failure_response_SOURCES = test_prefer_failure_response.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_prefer_failure_response_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_prefer_failure_response_LDFLAGS = -static
 

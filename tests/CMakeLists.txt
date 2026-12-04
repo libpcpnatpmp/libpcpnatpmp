@@ -32,6 +32,9 @@ set (TEST_PCP_SERVER_HELPER_SOURCES
 set (TEST_PROCESS_HELPER_SOURCES
     test_process_helper.c
 )
+set (TEST_SCRIPTED_SERVER_HELPER_SOURCES
+    test_scripted_server_helper.c
+)
 
 set (TEST_FLOW_NOTIFY_SOURCES
     test_flow_notify.c
@@ -46,10 +49,14 @@ set (TEST_LIFETIME_RENEWAL_SOURCES
 )
 add_executable (test_lifetime_renewal ${TEST_LIFETIME_RENEWAL_SOURCES})
 add_executable (test_pcp_api test_pcp_api.c)
-add_executable (test_response_validation test_response_validation.c)
-add_executable (test_natpmp_result_codes test_natpmp_result_codes.c)
-add_executable (test_result_codes test_result_codes.c)
-add_executable (test_prefer_failure_response test_prefer_failure_response.c)
+add_executable (test_response_validation test_response_validation.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_natpmp_result_codes test_natpmp_result_codes.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_result_codes test_result_codes.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_prefer_failure_response test_prefer_failure_response.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 set (TEST_PCP_CLI_NONCE_SRC
     test_pcp_cli_nonce.c
     ${TEST_PROCESS_HELPER_SOURCES}

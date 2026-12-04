@@ -18,19 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#ifdef WIN32
-#include <winsock2.h>
-
-#include <windows.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/select.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-#endif
 
 #include "pcpnatpmp.h"
 
@@ -38,28 +25,13 @@
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include "test_macro.h"
+#include "test_scripted_server_helper.h"
 #include "unp.h"
 
 // The test plays a NAT-PMP gateway (RFC 6886) with configurable results.
 
-// the port open_server() got, chosen by the system so tests running at the
-// same time do not collide
+// the port of the scripted server
 static int server_port;
-
-static PCP_SOCKET open_server(void) {
-    struct sockaddr_in addr;
-    socklen_t len = sizeof(addr);
-    PCP_SOCKET sock = socket(AF_INET, SOCK_DGRAM, 0);
-
-    TEST(sock != PCP_INVALID_SOCKET);
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
-    TEST(bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0);
-    TEST(getsockname(sock, (struct sockaddr *)&addr, &len) == 0);
-    server_port = ntohs(addr.sin_port);
-    return sock;
-}
 
 static void answer_announce(PCP_SOCKET server,
                             const struct sockaddr_storage *to, uint16_t result,
@@ -102,11 +74,10 @@ static void answer_map(PCP_SOCKET server, const uint8_t *req, int len,
 static void check_gateway(uint8_t version, uint16_t first_announce_result,
                           uint16_t natpmp_code, pcp_fstate_e state,
                           uint8_t pcp_code) {
-    char server_addr[32];
     uint8_t req[1100];
     struct sockaddr_storage client;
-    PCP_SOCKET server = open_server();
-    pcp_ctx_t *ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
+    PCP_SOCKET server = scripted_server_open(&server_port);
+    pcp_ctx_t *ctx = scripted_client(version, server_port);
     pcp_flow_t *flow;
     pcp_flow_info_t *info;
     pcp_server_t *gateway;
@@ -116,8 +87,6 @@ static void check_gateway(uint8_t version, uint16_t first_announce_result,
     int retry_advanced = 0;
     int ms;
 
-    snprintf(server_addr, sizeof(server_addr), "127.0.0.1:%d", server_port);
-    TEST(pcp_add_server(ctx, Sock_pton(server_addr), version) == 0);
     gateway = &ctx->pcp_db.pcp_servers[0];
     flow = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL, NULL,
                         IPPROTO_TCP, 3600, NULL);
