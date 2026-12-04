@@ -464,6 +464,15 @@ pcp_flow_t *pcp_new_flow(pcp_ctx_t *ctx, struct sockaddr *src_addr,
         pcp_fill_in6_addr(&kd.map_peer.dst_ip, &kd.map_peer.dst_port, NULL,
                           dst_addr);
         kd.operation = PCP_OPCODE_PEER;
+        // RFC 6887 section 12.1: a PEER names one protocol and both ports
+        if (protocol == 0 || kd.map_peer.src_port == 0 ||
+            kd.map_peer.dst_port == 0) {
+            PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                    "A PEER needs a protocol, an internal port and a remote "
+                    "peer port.");
+            PCP_LOG_END(PCP_LOGLVL_DEBUG);
+            return NULL;
+        }
         if (src_addr->sa_family == AF_INET) {
             if (S6_ADDR32(&kd.src_ip)[3] == INADDR_ANY) {
                 findsaddr((struct sockaddr_in *)dst_addr, &kd.src_ip);
@@ -479,6 +488,13 @@ pcp_flow_t *pcp_new_flow(pcp_ctx_t *ctx, struct sockaddr *src_addr,
         }
     } else {
         kd.operation = PCP_OPCODE_MAP;
+        // RFC 6887 section 11.1: all protocols (0) means all ports (0) too
+        if (protocol == 0 && kd.map_peer.src_port != 0) {
+            PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                    "A MAP for all protocols needs internal port 0.");
+            PCP_LOG_END(PCP_LOGLVL_DEBUG);
+            return NULL;
+        }
     }
 
     if (!ext_addr) {
@@ -559,18 +575,41 @@ void pcp_flow_set_lifetime(pcp_flow_t *f, uint32_t lifetime) {
     }
 }
 
-void pcp_flow_set_3rd_party_opt(pcp_flow_t *f, struct sockaddr *thirdp_addr) {
+pcp_errno pcp_flow_set_3rd_party_opt(pcp_flow_t *f,
+                                     struct sockaddr *thirdp_addr) {
     pcp_flow_t *fiter;
+    struct in6_addr thirdp_ip;
+
+    if (!f || !thirdp_addr ||
+        (thirdp_addr->sa_family != AF_INET &&
+         thirdp_addr->sa_family != AF_INET6) ||
+        (f->kd.operation != PCP_OPCODE_MAP &&
+         f->kd.operation != PCP_OPCODE_PEER)) {
+        PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                "THIRD_PARTY needs an IPv4 or IPv6 address and a MAP or PEER "
+                "flow.");
+        return PCP_ERR_BAD_ARGS;
+    }
+    pcp_fill_in6_addr(&thirdp_ip, NULL, NULL, thirdp_addr);
+    // RFC 6887 section 13.1: never the request's own source address
+    for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
+        if (IN6_ARE_ADDR_EQUAL(&thirdp_ip, &fiter->kd.src_ip)) {
+            PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                    "THIRD_PARTY must name a host other than the client.");
+            return PCP_ERR_BAD_ARGS;
+        }
+    }
 
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
         fiter->third_party_option_present = 1;
-        pcp_fill_in6_addr(&fiter->third_party_ip, NULL, NULL, thirdp_addr);
+        fiter->third_party_ip = thirdp_ip;
         pcp_flow_updated(fiter);
     }
+    return PCP_ERR_SUCCESS;
 }
 
-void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
-                             uint8_t filter_prefix) {
+pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
+                                  uint8_t filter_prefix) {
     pcp_flow_t *fiter;
     struct in6_addr wire_ip;
     uint16_t wire_port;
@@ -580,7 +619,13 @@ void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
         (filter_ip->sa_family != AF_INET && filter_ip->sa_family != AF_INET6)) {
         PCP_LOG(PCP_LOGLVL_PERR, "%s: invalid flow or filter address",
                 __FUNCTION__);
-        return;
+        return PCP_ERR_BAD_ARGS;
+    }
+
+    // RFC 6887 section 13.3: FILTER is valid only in a MAP request
+    if (f->kd.operation != PCP_OPCODE_MAP) {
+        PCP_LOG(PCP_LOGLVL_PERR, "%s: FILTER needs a MAP flow", __FUNCTION__);
+        return PCP_ERR_BAD_ARGS;
     }
 
     pcp_fill_in6_addr(&wire_ip, &wire_port, NULL, filter_ip);
@@ -606,7 +651,7 @@ void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
                     "%s: invalid prefix length %u for an IPv4 filter address "
                     "(valid: 0 to 32, or 96 to 128 already adjusted)",
                     __FUNCTION__, (unsigned)filter_prefix);
-            return;
+            return PCP_ERR_BAD_ARGS;
         }
     } else if (filter_prefix <= 128) {
         wire_prefix = filter_prefix;
@@ -615,7 +660,7 @@ void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
                 "%s: invalid prefix length %u for an IPv6 filter address "
                 "(valid: 0 to 128)",
                 __FUNCTION__, (unsigned)filter_prefix);
-        return;
+        return PCP_ERR_BAD_ARGS;
     }
 
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
@@ -625,10 +670,24 @@ void pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
         fiter->filter_prefix = wire_prefix;
         pcp_flow_updated(fiter);
     }
+    return PCP_ERR_SUCCESS;
 }
 
-void pcp_flow_set_prefer_failure_opt(pcp_flow_t *f) {
+pcp_errno pcp_flow_set_prefer_failure_opt(pcp_flow_t *f) {
     pcp_flow_t *fiter;
+
+    // RFC 6887 section 13.2: PREFER_FAILURE is valid only in a MAP request
+    // that suggests an external port
+    if (!f || f->kd.operation != PCP_OPCODE_MAP) {
+        PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                "PREFER_FAILURE can be added only to a MAP flow.");
+        return PCP_ERR_BAD_ARGS;
+    }
+    if (f->map_peer.ext_port == 0) {
+        PCP_LOG(PCP_LOGLVL_PERR, "%s",
+                "PREFER_FAILURE needs a suggested external port.");
+        return PCP_ERR_BAD_ARGS;
+    }
 
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
         if (!fiter->pfailure_option_present) {
@@ -636,6 +695,7 @@ void pcp_flow_set_prefer_failure_opt(pcp_flow_t *f) {
             pcp_flow_updated(fiter);
         }
     }
+    return PCP_ERR_SUCCESS;
 }
 #ifdef PCP_EXPERIMENTAL
 int pcp_flow_set_userid(pcp_flow_t *f, pcp_userid_option_p user) {

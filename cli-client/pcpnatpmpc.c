@@ -617,17 +617,26 @@ int main(int argc, char *argv[]) {
         }
 #endif
 
-        if (p.opt_filter) {
+        if (p.opt_filter &&
             pcp_flow_set_filter_opt(flow, (struct sockaddr *)&filter_ip,
-                                    (uint8_t)p.opt_filter_prefix);
+                                    (uint8_t)p.opt_filter_prefix) !=
+                PCP_ERR_SUCCESS) {
+            fprintf(stderr, "Invalid prefix length for Filter option!\n");
+            exit(1);
         }
 
-        if (p.opt_pfailure) {
-            pcp_flow_set_prefer_failure_opt(flow);
+        if (p.opt_pfailure &&
+            pcp_flow_set_prefer_failure_opt(flow) != PCP_ERR_SUCCESS) {
+            fprintf(stderr, "Prefer failure option needs a suggested "
+                            "external port!\n");
+            exit(1);
         }
 
-        if (p.opt_thirdparty_addr) {
-            pcp_flow_set_3rd_party_opt(flow, (struct sockaddr *)&thirdparty_ip);
+        if (p.opt_thirdparty_addr &&
+            pcp_flow_set_3rd_party_opt(
+                flow, (struct sockaddr *)&thirdparty_ip) != PCP_ERR_SUCCESS) {
+            fprintf(stderr, "Third party address must be another host's!\n");
+            exit(1);
         }
 
 #ifdef PCP_SADSCP

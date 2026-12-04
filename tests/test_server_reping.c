@@ -40,11 +40,35 @@
 #include "test_macro.h"
 #include "unp.h"
 
+// A client of the PCP server at `server`, with a MAP flow for TCP port
+// `source`; `*s` gets the server.
+static pcp_flow_t *start_flow(pcp_ctx_t **ctx, pcp_server_t **s,
+                              const char *server,
+                              struct sockaddr_storage *source) {
+    *ctx = pcp_init(0, NULL);
+    *s = get_pcp_server(*ctx, pcp_add_server(*ctx, Sock_pton(server), 2));
+    return pcp_new_flow(*ctx, (struct sockaddr *)source, NULL, NULL, 6, 10,
+                        NULL);
+}
+
+// Sends the flow's request, the server's ping, and lets the server read it.
+static void send_ping(pcp_ctx_t *ctx, pcp_server_t *s,
+                      test_pcp_server_sequence_t *sequence) {
+    pcp_pulse(ctx, NULL);
+    TEST(test_pcp_server_sequence_pulse(sequence, 0) >= 0);
+    TEST(s->server_state == pss_wait_ping_resp);
+}
+
+// Lets the flow's next transmission come due and runs the client.
+static void run_after_update(pcp_ctx_t *ctx, pcp_flow_t *flow) {
+    pcp_flow_updated(flow);
+    test_sleep_ms(1000);
+    pcp_pulse(ctx, NULL);
+}
+
 int main(void) {
     pcp_server_t *s = NULL;
     struct sockaddr_storage source_ip4;
-    uint8_t protocol = 6;
-    uint32_t lifetime = 10;
     pcp_flow_t *flow = NULL;
     pcp_ctx_t *ctx;
     test_pcp_server_sequence_t server_sequence;
@@ -67,19 +91,10 @@ int main(void) {
     printf("####   *****************************     ####\n");
     printf("#############################################\n");
 
-    ctx = pcp_init(0, NULL);
-
     sock_pton(":1111", (struct sockaddr *)&source_ip4);
+    flow = start_flow(&ctx, &s, "127.0.0.1:5351", &source_ip4);
 
-    s = get_pcp_server(ctx,
-                       pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2));
-
-    flow = pcp_new_flow(ctx, (struct sockaddr *)&source_ip4, NULL, NULL,
-                        protocol, lifetime, NULL);
-
-    pcp_pulse(ctx, NULL); // send packet
-    TEST(test_pcp_server_sequence_pulse(&server_sequence, 0) >= 0);
-    TEST(s->server_state == pss_wait_ping_resp);
+    send_ping(ctx, s, &server_sequence);
     s->server_state = pss_not_working;
     test_sleep_ms(1000);
     TEST(test_pcp_wait_with_servers(flow, 9000, &server_sequence) ==
@@ -88,16 +103,9 @@ int main(void) {
     TEST(s->server_state == pss_wait_io);
     pcp_terminate(ctx, 1);
 
-    ctx = pcp_init(0, NULL);
-    s = get_pcp_server(ctx,
-                       pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2));
+    flow = start_flow(&ctx, &s, "127.0.0.1:5351", &source_ip4);
 
-    flow = pcp_new_flow(ctx, (struct sockaddr *)&source_ip4, NULL, NULL,
-                        protocol, lifetime, NULL);
-
-    pcp_pulse(ctx, NULL); // send packet
-    TEST(test_pcp_server_sequence_pulse(&server_sequence, 0) >= 0);
-    TEST(s->server_state == pss_wait_ping_resp);
+    send_ping(ctx, s, &server_sequence);
 
     pcp_db_rem_flow(flow);
     flow->kd.nonce.n[0]++;
@@ -112,12 +120,7 @@ int main(void) {
     pcp_terminate(ctx, 1);
     test_pcp_server_sequence_stop(&server_sequence);
 
-    ctx = pcp_init(0, NULL);
-    s = get_pcp_server(ctx,
-                       pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2));
-
-    flow = pcp_new_flow(ctx, (struct sockaddr *)&source_ip4, NULL, NULL,
-                        protocol, lifetime, NULL);
+    flow = start_flow(&ctx, &s, "127.0.0.1:5351", &source_ip4);
 
     TEST(pcp_wait(flow, 43000, 0) == pcp_state_failed);
 
@@ -131,24 +134,17 @@ int main(void) {
 
     pcp_terminate(ctx, 1);
 
-    ctx = pcp_init(0, NULL);
-    s = get_pcp_server(ctx, pcp_add_server(ctx, Sock_pton("1.1.1.1:5351"), 2));
-    flow = pcp_new_flow(ctx, (struct sockaddr *)&source_ip4, NULL, NULL,
-                        protocol, lifetime, NULL);
+    flow = start_flow(&ctx, &s, "1.1.1.1:5351", &source_ip4);
     TEST(pcp_wait(flow, 40000, 0) == pcp_state_failed);
     TEST(s->server_state == pss_not_working);
 
     s->server_state = pss_ping;
     s->pcp_version++;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
     s->server_state = pss_ping;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
     s->server_state = pss_ping;
@@ -160,33 +156,25 @@ int main(void) {
 
     s->server_state = pss_wait_io;
     flow->state = pfs_wait_for_lifetime_renew;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(flow->state == pfs_failed);
 
     s->server_state = pss_wait_io;
     flow->state = pfs_wait_resp;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(flow->state == pfs_failed);
 
     s->server_state = pss_wait_ping_resp;
     s->ping_count = 0;
     s->ping_flow_msg = NULL;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
     s->server_state = pss_version_negotiation;
     s->next_version = s->pcp_version;
     s->ping_count = 0;
     s->ping_flow_msg = NULL;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
     TEST(s->pcp_version == PCP_MAX_SUPPORTED_VERSION);
 
@@ -194,25 +182,19 @@ int main(void) {
     s->ping_count = 0;
     s->ping_flow_msg = NULL;
     s->pcp_version = 0;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_not_working);
 
     s->pcp_version = PCP_MAX_SUPPORTED_VERSION;
     s->server_state = pss_wait_ping_resp;
     s->ping_count = 0;
     s->ping_flow_msg = NULL;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_ping);
 
     s->server_state = pss_wait_ping_resp;
     s->ping_count = PCP_MAX_PING_COUNT - 1;
-    pcp_flow_updated(flow);
-    test_sleep_ms(1000);
-    pcp_pulse(ctx, NULL);
+    run_after_update(ctx, flow);
     TEST(s->server_state == pss_not_working);
 
     PD_SOCKET_CLEANUP();

@@ -43,7 +43,6 @@ int main(void) {
     uint8_t protocol = 6;
     uint32_t lifetime = 10;
 
-    pcp_flow_t *flow = NULL;
     pcp_ctx_t *ctx;
     test_pcp_server_sequence_t server_sequence;
     test_pcp_server_config_t server_config;
@@ -70,23 +69,11 @@ int main(void) {
     sock_pton("127.0.0.1:1235", (struct sockaddr *)&source);
     sock_pton("0.0.0.0", (struct sockaddr *)&ext);
 
-    printf("\n");
-    printf("#########################################\n");
-    printf("####   *************************     ####\n");
-    printf("####   *    Begin PEER test    *     ####\n");
-    printf("####   *************************     ####\n");
-    printf("#########################################\n");
+    printf("\n== Begin PEER test\n");
 
-    flow = pcp_new_flow(ctx, (struct sockaddr *)&source,
-                        (struct sockaddr *)&destination,
-                        (struct sockaddr *)&ext, protocol, lifetime, NULL);
-
-    TEST(test_pcp_wait_with_servers(flow, 3000, &server_sequence) ==
-         pcp_state_succeeded);
-
-    pcp_close_flow(flow);
-    pcp_delete_flow(flow);
-    flow = NULL;
+    TEST(test_pcp_flow_succeeds(
+        ctx, (struct sockaddr *)&source, (struct sockaddr *)&destination,
+        (struct sockaddr *)&ext, protocol, lifetime, &server_sequence));
 
     PD_SOCKET_CLEANUP();
     pcp_terminate(ctx, 0);

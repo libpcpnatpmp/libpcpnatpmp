@@ -93,6 +93,8 @@ typedef struct pcp_recv_msg {
     uint32_t recv_lifetime;
     uint32_t recv_result;
     time_t received_time;
+    // valid when opt_flags has optf_3rd_party
+    struct in6_addr third_party_ip;
 
     // control data
     uint32_t pcp_server_indx;
@@ -100,7 +102,8 @@ typedef struct pcp_recv_msg {
     struct sockaddr_in6 rcvd_to_addr;
     // msg buffer
     uint32_t pcp_msg_len;
-    char pcp_msg_buffer[PCP_MAX_LEN];
+    // 4 octets more than a valid response, to tell a longer one apart
+    char pcp_msg_buffer[PCP_MAX_LEN + 4];
 } pcp_recv_msg_t;
 
 struct pcp_ctx_s {
@@ -229,7 +232,7 @@ struct pcp_server {
     uint32_t ping_count;
     struct timeval next_timeout;
     uint32_t natpmp_ext_addr;
-    // the library's socket is not on port 5350: listening there on this one
+    // listening for restart announcements on port 5350 on this socket
     uint8_t announce_listening;
     PCP_SOCKET announce_socket;
     struct in6_addr announce_src_ip;
@@ -255,6 +258,10 @@ pcp_flow_t *pcp_create_flow(pcp_server_t *s, struct flow_key_data *fkd);
 pcp_errno pcp_free_flow(pcp_flow_t *f);
 
 pcp_flow_t *pcp_get_flow(struct flow_key_data *fkd, pcp_server_t *s);
+
+// The flow of server `s` the response `msg` is for: its key, and for a
+// MAP or PEER success, its THIRD_PARTY option (RFC 6887 section 7.3).
+pcp_flow_t *pcp_get_flow_for_response(pcp_recv_msg_t *msg, pcp_server_t *s);
 
 pcp_errno pcp_db_add_flow(pcp_flow_t *f);
 

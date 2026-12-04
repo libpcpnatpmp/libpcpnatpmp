@@ -32,6 +32,9 @@ set (TEST_PCP_SERVER_HELPER_SOURCES
 set (TEST_PROCESS_HELPER_SOURCES
     test_process_helper.c
 )
+set (TEST_SCRIPTED_SERVER_HELPER_SOURCES
+    test_scripted_server_helper.c
+)
 
 set (TEST_FLOW_NOTIFY_SOURCES
     test_flow_notify.c
@@ -47,6 +50,16 @@ set (TEST_LIFETIME_RENEWAL_SOURCES
 )
 add_executable (test_lifetime_renewal ${TEST_LIFETIME_RENEWAL_SOURCES})
 add_executable (test_pcp_api test_pcp_api.c)
+add_executable (test_response_validation test_response_validation.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_natpmp_result_codes test_natpmp_result_codes.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_result_codes test_result_codes.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_prefer_failure_response test_prefer_failure_response.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_third_party_response test_third_party_response.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 set (TEST_PCP_CLI_NONCE_SRC
     test_pcp_cli_nonce.c
     ${TEST_PROCESS_HELPER_SOURCES}
@@ -118,6 +131,11 @@ target_link_libraries (test_epoch_check pcpnatpmp)
 target_link_libraries (test_gateway pcpnatpmp)
 target_link_libraries (test_lifetime_renewal pcpnatpmp)
 target_link_libraries (test_pcp_api pcpnatpmp)
+target_link_libraries (test_response_validation pcpnatpmp)
+target_link_libraries (test_natpmp_result_codes pcpnatpmp)
+target_link_libraries (test_result_codes pcpnatpmp)
+target_link_libraries (test_prefer_failure_response pcpnatpmp)
+target_link_libraries (test_third_party_response pcpnatpmp)
 target_link_libraries (test_pcp_cli_client pcpnatpmp)
 target_link_libraries (test_pcp_cli_nonce pcpnatpmp)
 target_link_libraries (test_pcp_client_db pcpnatpmp)
@@ -150,6 +168,7 @@ register_pcp_test (test_epoch_check)
 register_pcp_test (test_flow_notify)
 register_pcp_test (test_gateway)
 register_pcp_test (test_lifetime_renewal)
+register_pcp_test (test_natpmp_result_codes)
 register_pcp_test (test_pcp_api)
 register_pcp_test (test_pcp_cli_client)
 register_pcp_test (test_pcp_cli_nonce)
@@ -159,12 +178,16 @@ register_pcp_test (test_pcp_client_peer_opcode)
 register_pcp_test (test_pcp_logger)
 register_pcp_test (test_pcp_msg)
 register_pcp_test (test_pcp_server)
+register_pcp_test (test_response_validation)
+register_pcp_test (test_result_codes)
+register_pcp_test (test_prefer_failure_response)
 register_pcp_test (test_ping_gws)
 register_pcp_test (test_server_reping)
 register_pcp_test (test_error_lifetime)
 register_pcp_test (test_short_error_wait)
 register_pcp_test (test_server_restart)
 register_pcp_test (test_sock_ntop)
+register_pcp_test (test_third_party_response)
 register_pcp_test (test_version_negotiation)
 
 if (NOT WIN32)
@@ -192,4 +215,9 @@ if (NOT WIN32)
     add_executable (test_multicast_announce test_multicast_announce.c)
     target_link_libraries (test_multicast_announce pcpnatpmp)
     add_test (NAME test_multicast_announce COMMAND test_multicast_announce)
+
+    # A MAP with a FILTER option is closed without it (RFC 6887 section 13.3)
+    add_executable (test_filter_close test_filter_close.c)
+    target_link_libraries (test_filter_close pcpnatpmp)
+    add_test (NAME test_filter_close COMMAND test_filter_close)
 endif ()

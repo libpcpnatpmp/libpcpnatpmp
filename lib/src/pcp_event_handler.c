@@ -184,6 +184,7 @@ static const char *dbg_get_event_name(pcp_flow_event_e ev) {
         "fev_res_cant_provide_ext",
         "fev_res_address_mismatch",
         "fev_res_exc_remote_peers",
+        "fev_res_unknown",
     };
 
     assert(((int)ev < sizeof(event_names) / sizeof(event_names[0])));
@@ -322,18 +323,23 @@ pcp_flow_state_events_t flow_events_sm[] = {
     //                  Long lifetime Error Responses from PCP server
     {pfs_wait_resp, fev_res_not_authorized, pfs_failed},
     {pfs_wait_resp, fev_res_malformed_request, pfs_failed},
+    {pfs_wait_resp, fev_res_malformed_option, pfs_failed},
     {pfs_wait_resp, fev_res_unsupp_opcode, pfs_failed},
     {pfs_wait_resp, fev_res_unsupp_option, pfs_failed},
     {pfs_wait_resp, fev_res_unsupp_protocol, pfs_failed},
     {pfs_wait_resp, fev_res_cant_provide_ext, pfs_failed},
     {pfs_wait_resp, fev_res_address_mismatch, pfs_failed},
+    // RFC 6887 section 8.3: any result code other than SUCCESS is a failure
+    {pfs_wait_resp, fev_res_unknown, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_not_authorized, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_malformed_request, pfs_failed},
+    {pfs_wait_for_lifetime_renew, fev_res_malformed_option, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_unsupp_opcode, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_unsupp_option, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_unsupp_protocol, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_cant_provide_ext, pfs_failed},
     {pfs_wait_for_lifetime_renew, fev_res_address_mismatch, pfs_failed},
+    {pfs_wait_for_lifetime_renew, fev_res_unknown, pfs_failed},
 };
 
 #define FLOW_EVENTS_SM_COUNT (sizeof(flow_events_sm) / sizeof(*flow_events_sm))
@@ -392,6 +398,8 @@ static pcp_errno read_msg(pcp_ctx_t *ctx, pcp_recv_msg_t *msg) {
 
     memset(msg, 0, sizeof(*msg));
 
+    // the buffer has room past PCP_MAX_LEN, so validate_pcp_msg() sees a
+    // datagram that is too long instead of its first PCP_MAX_LEN octets
     if ((ret = pcp_socket_recvfrom(ctx, msg->pcp_msg_buffer,
                                    sizeof(msg->pcp_msg_buffer), MSG_DONTWAIT,
                                    (struct sockaddr *)&msg->rcvd_from_addr,
@@ -796,13 +804,35 @@ end:
 ///////////////////////////////////////////////////////////////////////////////
 //            Helper functions for server state handlers
 
+// RFC 6887 section 13.2: a success response to a MAP with PREFER_FAILURE
+// must assign the suggested external address and port. One that does not
+// is a mapping update for an earlier mapping sent before the server
+// processed this request. Lookup by flow key has already matched the
+// protocol and nonce. pcp_flow_set_prefer_failure_opt() refuses a flow
+// without a suggested port, which section 13.2 makes MALFORMED_OPTION; a
+// zero suggested address asks for no particular address.
+static int breaks_prefer_failure(const pcp_flow_t *f,
+                                 const pcp_recv_msg_t *msg) {
+    if (msg->recv_version == 0 || msg->recv_result != PCP_RES_SUCCESS ||
+        f->kd.operation != PCP_OPCODE_MAP || !f->pfailure_option_present) {
+        return 0;
+    }
+    if (f->map_peer.ext_port != msg->assigned_ext_port) {
+        return 1;
+    }
+    return !IPV6_IS_ADDR_ANY(&f->map_peer.ext_ip) &&
+           !IN6_ARE_ADDR_EQUAL(&f->map_peer.ext_ip, &msg->assigned_ext_ip);
+}
+
 static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
                                                pcp_recv_msg_t *msg) {
     pcp_flow_t *f;
 #ifndef PCP_DISABLE_NATPMP
     if (msg->recv_version == 0) {
         if (msg->kd.operation == NATPMP_OPCODE_ANNOUNCE) {
-            s->natpmp_ext_addr = S6_ADDR32(&msg->assigned_ext_ip)[3];
+            if (msg->recv_result == PCP_RES_SUCCESS) {
+                s->natpmp_ext_addr = S6_ADDR32(&msg->assigned_ext_ip)[3];
+            }
             if ((s->pcp_version == 0) && (s->ping_flow_msg) &&
                 (s->ping_flow_msg->kd.operation == PCP_OPCODE_ANNOUNCE)) {
                 f = s->ping_flow_msg;
@@ -815,13 +845,13 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
             S6_ADDR32(&msg->assigned_ext_ip)[1] = 0;
             S6_ADDR32(&msg->assigned_ext_ip)[0] = 0;
 
-            f = pcp_get_flow(&msg->kd, s);
+            f = pcp_get_flow_for_response(msg, s);
         }
     } else {
-        f = pcp_get_flow(&msg->kd, s);
+        f = pcp_get_flow_for_response(msg, s);
     }
 #else
-    f = pcp_get_flow(&msg->kd, s);
+    f = pcp_get_flow_for_response(msg, s);
 #endif
 
     // an ANNOUNCE reply, to send_epoch_check() or a server's announcement,
@@ -859,7 +889,19 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
     PCP_LOG(PCP_LOGLVL_INFO, "Found matching flow %d to received PCP message.",
             f->key_bucket);
 
+    if (breaks_prefer_failure(f, msg)) {
+        PCP_LOG(PCP_LOGLVL_INFO, "%s",
+                "Ignoring a success response that does not assign the "
+                "external address and port PREFER_FAILURE asked for.");
+        return NULL;
+    }
+
     handle_flow_event(f, FEV_RES_BEGIN + msg->recv_result, msg);
+    handle_flow_event(f,
+                      msg->recv_result <= PCP_RES_EXCESSIVE_REMOTE_PEERS
+                          ? (pcp_flow_event_e)(FEV_RES_BEGIN + msg->recv_result)
+                          : fev_res_unknown,
+                      msg);
 
     return f;
 }
@@ -937,6 +979,11 @@ static int get_first_flow_iter(pcp_flow_t *f, void *data) {
 }
 
 #ifndef PCP_DISABLE_NATPMP
+static int has_natpmp_announce_probe(const pcp_server_t *s) {
+    return s->pcp_version == 0 && s->ping_flow_msg &&
+           s->ping_flow_msg->kd.operation == NATPMP_OPCODE_ANNOUNCE;
+}
+
 static inline pcp_flow_t *create_natpmp_ann_msg(pcp_server_t *s) {
     struct flow_key_data kd;
 
@@ -996,6 +1043,12 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
     s->ping_count = 0;
 
     while ((msg = get_ping_msg(s)) != NULL) {
+#ifndef PCP_DISABLE_NATPMP
+        if (s->pcp_version == 0 && !(msg = create_natpmp_ann_msg(s))) {
+            gettimeofday(&s->next_timeout, NULL);
+            return pss_set_not_working;
+        }
+#endif
         msg->retry_count = 0;
 
         PCP_LOG(PCP_LOGLVL_INFO, "Pinging PCP server at address %s",
@@ -1007,6 +1060,12 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
             PCP_LOG_END(PCP_LOGLVL_DEBUG);
             return pss_wait_ping_resp;
         }
+#ifndef PCP_DISABLE_NATPMP
+        if (has_natpmp_announce_probe(s)) {
+            gettimeofday(&s->next_timeout, NULL);
+            return pss_set_not_working;
+        }
+#endif
     }
     s->next_timeout.tv_sec = 0;
     s->next_timeout.tv_usec = 0;
@@ -1014,6 +1073,18 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
 }
 
 static pcp_server_state_e handle_wait_ping_resp_timeout(pcp_server_t *s) {
+#ifndef PCP_DISABLE_NATPMP
+    if (has_natpmp_announce_probe(s)) {
+        struct timeval now;
+
+        // Adding a queued flow can wake the server before the probe is due.
+        gettimeofday(&now, NULL);
+        if (timeval_comp(&now, &s->ping_flow_msg->timeout) < 0) {
+            s->next_timeout = s->ping_flow_msg->timeout;
+            return pss_wait_ping_resp;
+        }
+    }
+#endif
     if (++s->ping_count >= PCP_MAX_PING_COUNT) {
         gettimeofday(&s->next_timeout, NULL);
         return pss_set_not_working;
@@ -1041,8 +1112,38 @@ static pcp_server_state_e handle_wait_ping_resp_timeout(pcp_server_t *s) {
 }
 
 static pcp_server_state_e handle_wait_ping_resp_recv(pcp_server_t *s) {
-    pcp_server_state_e res = handle_wait_io_receive_msg(s);
+    pcp_server_state_e res;
 
+#ifndef PCP_DISABLE_NATPMP
+    if (has_natpmp_announce_probe(s)) {
+        pcp_recv_msg_t *msg = &s->ctx->msg;
+        pcp_flow_t *probe = s->ping_flow_msg;
+
+        if (msg->recv_version != 0 ||
+            msg->kd.operation != NATPMP_OPCODE_ANNOUNCE ||
+            (msg->recv_result == PCP_RES_SUCCESS &&
+             (msg->pcp_msg_len != sizeof(nat_pmp_announce_resp_t) ||
+              S6_ADDR32(&msg->assigned_ext_ip)[3] == 0))) {
+            return pss_wait_ping_resp;
+        }
+        server_process_rcvd_pcp_msg(s, msg);
+        if (msg->recv_result == PCP_RES_NETWORK_FAILURE ||
+            msg->recv_result == PCP_RES_NO_RESOURCES) {
+            s->next_timeout = probe->timeout;
+            return pss_wait_ping_resp;
+        }
+        gettimeofday(&s->next_timeout, NULL);
+        if (msg->recv_result != PCP_RES_SUCCESS) {
+            return pss_set_not_working;
+        }
+        s->epoch = msg->recv_epoch;
+        s->cepoch = msg->received_time;
+        pcp_delete_flow_intern(probe);
+        return pss_send_all_msgs;
+    }
+#endif
+
+    res = handle_wait_io_receive_msg(s);
     switch (res) {
     case pss_wait_io_calc_nearest_timeout:
         res = pss_send_all_msgs;
@@ -1113,6 +1214,11 @@ static pcp_server_state_e handle_version_negotiation(pcp_server_t *s) {
             ping_msg->timeout.tv_usec = 0;
         }
         ping_msg = create_natpmp_ann_msg(s);
+        if (!ping_msg) {
+            gettimeofday(&s->next_timeout, NULL);
+            return pss_set_not_working;
+        }
+        s->ping_count = 0;
     }
 #endif
 
@@ -1403,6 +1509,11 @@ static pcp_server_state_e handle_server_not_working(pcp_server_t *s) {
         pcp_recv_msg_t *msg = &s->ctx->msg;
         pcp_flow_t *f;
 
+#ifndef PCP_DISABLE_NATPMP
+        if (has_natpmp_announce_probe(s)) {
+            return pss_not_working;
+        }
+#endif
         PCP_LOG(PCP_LOGLVL_INFO,
                 "Received PCP packet from server at %s, size %d, result_code "
                 "%d, epoch %d",
@@ -1435,6 +1546,11 @@ static pcp_server_state_e handle_server_reping(pcp_server_t *s) {
     PCP_LOG(PCP_LOGLVL_INFO, "Trying to ping PCP server %s again. ",
             s->pcp_server_paddr);
 
+#ifndef PCP_DISABLE_NATPMP
+    if (has_natpmp_announce_probe(s)) {
+        pcp_delete_flow_intern(s->ping_flow_msg);
+    }
+#endif
     s->pcp_version = PCP_MAX_SUPPORTED_VERSION;
     gettimeofday(&s->next_timeout, NULL);
 
@@ -1620,6 +1736,7 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
 
     if (read_msg(ctx, msg) == PCP_ERR_SUCCESS) {
         struct in6_addr ip6;
+        uint16_t port;
         uint32_t scope_id;
         pcp_server_t *s;
         struct hserver_iter_data param = {NULL, pcpe_io_event};
@@ -1636,10 +1753,25 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
             goto process_timeouts;
         }
 
-        pcp_fill_in6_addr(&ip6, NULL, &scope_id,
+        pcp_fill_in6_addr(&ip6, &port, &scope_id,
                           (struct sockaddr *)&msg->rcvd_from_addr);
         PCP_LOG(PCP_LOGLVL_DEBUG, "SCOPE_ID: %u", scope_id);
         s = get_pcp_server_by_ip(ctx, &ip6, scope_id);
+        if (!s) {
+            char addr[INET6_ADDRSTRLEN];
+
+            PCP_LOG(PCP_LOGLVL_WARN,
+                    "Dropping a datagram from %s, which is no server's "
+                    "address.",
+                    inet_ntop(AF_INET6, &ip6, addr, sizeof(addr)));
+        } else if (port != s->pcp_port) {
+            // RFC 6887 section 8.3: the source port must be the server's too
+            PCP_LOG(PCP_LOGLVL_WARN,
+                    "Dropping a datagram from server %s's address but port "
+                    "%hu.",
+                    s->pcp_server_paddr, ntohs(port));
+            s = NULL;
+        }
 
         if (s) {
             PCP_LOG(PCP_LOGLVL_DEBUG, "Found server: %s", s->pcp_server_paddr);
@@ -1720,6 +1852,10 @@ void pcp_set_flow_change_cb(pcp_ctx_t *ctx, pcp_flow_change_notify cb_fun,
 static void flow_change_notify(pcp_flow_t *flow, pcp_fstate_e state) {
     struct sockaddr_storage src_addr, ext_addr;
     pcp_ctx_t *ctx = flow->ctx;
+
+    if (flow->kd.operation == PCP_OPCODE_ANNOUNCE) {
+        return;
+    }
 
     PCP_LOG_DEBUG("Flow's %d state changed to: %s", flow->key_bucket,
                   dbg_get_fstate_name(state));

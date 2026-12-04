@@ -28,12 +28,30 @@ static int ret_0_func(pcp_server_t *f UNUSED, void *data UNUSED) { return 0; }
 
 static int ret_1_func(pcp_server_t *f UNUSED, void *data UNUSED) { return 1; }
 
+// Adds the server at `ip` to `ctx`, which has none, and checks it is the
+// only one. Returns its index.
+static int add_first_server(pcp_ctx_t *ctx, struct in6_addr *ip) {
+    pcp_server_t *s;
+    int si;
+
+    TEST(get_pcp_server(ctx, 1) == NULL);
+    TEST(get_pcp_server(ctx, 0) == NULL);
+    TEST(get_pcp_server(ctx, -1) == NULL);
+    si = pcp_new_server(ctx, ip, PCP_SERVER_PORT, 0);
+    TEST(si == 0);
+    s = get_pcp_server(ctx, si);
+    TEST(s != NULL);
+    TEST(get_pcp_server(ctx, 1) == NULL);
+    TEST(IN6_ARE_ADDR_EQUAL(ip, (struct in6_addr *)s->pcp_ip));
+    return si;
+}
+
 static void test_pcp_server_functions(pcp_ctx_t *ctx) {
     struct in6_addr ip4;
 #ifdef PCP_USE_IPV6_SOCKET
     struct in6_addr ip6;
 #endif
-    pcp_server_t *s1 = NULL, *s2 = NULL;
+    pcp_server_t *s2 = NULL;
     pcp_server_t *sret;
     int si1, si2;
     S6_ADDR32(&ip4)[0] = 0;
@@ -41,15 +59,7 @@ static void test_pcp_server_functions(pcp_ctx_t *ctx) {
     S6_ADDR32(&ip4)[2] = htonl(0xffff);
     S6_ADDR32(&ip4)[3] = 0x08080808;
 
-    TEST(get_pcp_server(ctx, 1) == NULL);
-    TEST(get_pcp_server(ctx, 0) == NULL);
-    TEST(get_pcp_server(ctx, -1) == NULL);
-    si1 = pcp_new_server(ctx, &ip4, PCP_SERVER_PORT, 0);
-    TEST(si1 == 0);
-    s1 = get_pcp_server(ctx, si1);
-    TEST(s1 != NULL);
-    TEST(get_pcp_server(ctx, 1) == NULL);
-    TEST(IN6_ARE_ADDR_EQUAL(&ip4, (struct in6_addr *)s1->pcp_ip));
+    si1 = add_first_server(ctx, &ip4);
 
     si2 = pcp_new_server(ctx, &ip4, PCP_SERVER_PORT, 0);
     TEST(si2 == 1);
@@ -86,15 +96,7 @@ static void test_pcp_server_functions(pcp_ctx_t *ctx) {
 
     pcp_db_free_pcp_servers(ctx);
 
-    TEST(get_pcp_server(ctx, 1) == NULL);
-    TEST(get_pcp_server(ctx, 0) == NULL);
-    TEST(get_pcp_server(ctx, -1) == NULL);
-    si1 = pcp_new_server(ctx, &ip4, PCP_SERVER_PORT, 0);
-    TEST(si1 == 0);
-    s1 = get_pcp_server(ctx, si1);
-    TEST(s1 != NULL);
-    TEST(get_pcp_server(ctx, 1) == NULL);
-    TEST(IN6_ARE_ADDR_EQUAL(&ip4, (struct in6_addr *)s1->pcp_ip));
+    add_first_server(ctx, &ip4);
 
 #ifdef PCP_USE_IPV6_SOCKET
     si2 = pcp_new_server(ctx, &ip6, PCP_SERVER_PORT, 0);
@@ -203,6 +205,34 @@ static void test_pcp_flow_funcs(pcp_ctx_t *ctx) {
     TEST(cnt == 3);
 }
 
+// A MAP key whose padding octets are all `fill`.
+static void map_key(struct flow_key_data *kd, int fill) {
+    memset(kd, fill, sizeof(*kd));
+    kd->operation = PCP_OPCODE_MAP;
+    memset(&kd->src_ip, 0, sizeof(kd->src_ip));
+    memset(&kd->pcp_server_ip, 0, sizeof(kd->pcp_server_ip));
+    kd->scope_id = 0;
+    memset(&kd->nonce, 0, sizeof(kd->nonce));
+    kd->map_peer.protocol = IPPROTO_TCP;
+    kd->map_peer.src_port = htons(1234);
+    memset(&kd->map_peer.dst_ip, 0, sizeof(kd->map_peer.dst_ip));
+    kd->map_peer.dst_port = 0;
+}
+
+// Keys with the same members find the same flow, whatever their padding.
+static void test_flow_key_padding(pcp_ctx_t *ctx) {
+    struct flow_key_data zeroed, filled;
+    pcp_flow_t *f;
+
+    map_key(&zeroed, 0);
+    map_key(&filled, 0xff);
+    f = pcp_create_flow(get_pcp_server(ctx, 0), &zeroed);
+    TEST(f != NULL);
+    TEST(pcp_db_add_flow(f) == PCP_ERR_SUCCESS);
+    TEST(pcp_get_flow(&filled, get_pcp_server(ctx, 0)) == f);
+    TEST(pcp_delete_flow_intern(f) == PCP_ERR_SUCCESS);
+}
+
 int main(void) {
     pcp_ctx_t *ctx;
     PD_SOCKET_STARTUP();
@@ -211,6 +241,7 @@ int main(void) {
     TEST(ctx != NULL);
     test_pcp_server_functions(ctx);
     test_pcp_flow_funcs(ctx);
+    test_flow_key_padding(ctx);
 
     PD_SOCKET_CLEANUP();
     printf("Tests succeeded.\n\n");

@@ -130,6 +130,16 @@ run_cli_with_servers(int argc, char **argv,
     return result;
 }
 
+// Runs pcpnatpmpc with `argv` against the bundled server of `config`; it
+// must exit with `code`.
+static void cli_exits_with(int argc, char **argv,
+                           const test_pcp_server_config_t *config, int code) {
+    cli_run_result_t result = run_cli_with_servers(argc, argv, config, 1);
+
+    expect_exit_code(&result, code);
+    free_cli_run_result(&result);
+}
+
 static void test_usage_output(void) {
     char *argv_no_args[] = {"pcpnatpmpc"};
     char *argv_help_long[] = {"pcpnatpmpc", "--help"};
@@ -233,10 +243,7 @@ static void test_ipv4_server_cases(void) {
                         "127.0.0.1:1234",
                         "--internal",
                         ":1234"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 3);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 3);
     }
 
     config.server_info.default_result_code = 3;
@@ -248,10 +255,7 @@ static void test_ipv4_server_cases(void) {
                         "-d",         "--pcp-version",  "1",
                         "--peer",     "127.0.0.1:1111", "--fast-return",
                         "--internal", ":1234"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 4);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 4);
     }
 
     config.server_info.default_result_code = 8;
@@ -276,10 +280,7 @@ static void test_ipv4_server_cases(void) {
         char *argv[] = {
             "pcpnatpmpc", "--server",      server_arg, "--pcp-version",
             "1",          "--fast-return", "-i",       ":1234"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 2);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 2);
     }
 
     config.server_info.default_result_code = 255;
@@ -289,10 +290,7 @@ static void test_ipv4_server_cases(void) {
                          config.server_port);
         char *argv[] = {"pcpnatpmpc",    "-s", server_arg, "--pcp-version", "2",
                         "--fast-return", "-i", ":1234"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 0);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 }
 
@@ -317,10 +315,7 @@ static void test_ipv6_server_cases(void) {
         char *argv[] = {"pcpnatpmpc", "--pcp-version", "2",         "--server",
                         server_arg,   "--internal",    "[::]:1234", "--peer",
                         "[::]:4321",  "--fast-return"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 0);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 
     {
@@ -330,10 +325,7 @@ static void test_ipv6_server_cases(void) {
                         "-f",         "-i",
                         "[::]:1234",  "-p",
                         "[::1]:1234"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 0);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 
     {
@@ -357,12 +349,19 @@ static void test_map_options(void) {
         config.server_port = "55357";
         build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
                          config.server_port);
+        char *argv[] = {"pcpnatpmpc", "-d", "-s",    server_arg, "-i",
+                        ":1234",      "-e", ":5678", "-P"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
+    }
+
+    {
+        // PREFER_FAILURE without a suggested external port
+        config.server_port = "55357";
+        build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                         config.server_port);
         char *argv[] = {"pcpnatpmpc", "-d",    "-s", server_arg,
                         "-i",         ":1234", "-P"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        TEST(result.exit_code == 0);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 1);
     }
 
     {
@@ -371,9 +370,21 @@ static void test_map_options(void) {
                          config.server_port);
         char *argv[] = {"pcpnatpmpc", "-d", "-s",           server_arg, "-i",
                         ":1234",      "-p", "8.8.8.8:3333", "-P"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 1);
+    }
+
+    {
+        // THIRD_PARTY with the client's own address
+        config.server_port = "55361";
+        build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                         config.server_port);
+        char *argv[] = {"pcpnatpmpc",     "-d", "-s",       server_arg, "-i",
+                        "127.0.0.1:1234", "-3", "127.0.0.1"};
         result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
                                       argv, &config, 1);
         expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data,
+                             "Third party address must be another host's"));
         free_cli_run_result(&result);
     }
 
@@ -383,10 +394,7 @@ static void test_map_options(void) {
                          config.server_port);
         char *argv[] = {"pcpnatpmpc", "-d",    "-s", server_arg,
                         "-i",         ":1234", "-F", "[8.8.8.8/12]:4444"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 0);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 
     {
@@ -396,10 +404,7 @@ static void test_map_options(void) {
         char *argv[] = {"pcpnatpmpc",   "-s",    server_arg,
                         "-i",           ":1234", "-p",
                         "8.8.8.8:3333", "-F",    "[8.8.8.8/12]:4444"};
-        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
-                                      argv, &config, 1);
-        expect_exit_code(&result, 1);
-        free_cli_run_result(&result);
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 1);
     }
 }
 
