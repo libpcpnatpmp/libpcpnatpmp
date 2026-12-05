@@ -88,6 +88,26 @@ int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
     return got;
 }
 
+int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
+                        scripted_answer_fn answer) {
+    int sum = 0;
+
+    for (; ms > 0; ms -= 10) {
+        if (scripted_server_wait(ctx, server)) {
+            uint8_t req[1100];
+            struct sockaddr_storage from;
+            socklen_t from_len = sizeof(from);
+            int got = (int)recvfrom(server, (char *)req, sizeof(req), 0,
+                                    (struct sockaddr *)&from, &from_len);
+
+            if (got >= 2) {
+                sum += answer(server, req, got, &from);
+            }
+        }
+    }
+    return sum;
+}
+
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
                          size_t req_len, struct sockaddr_storage *from) {
     pcp_flow_t *flow = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL,

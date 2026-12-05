@@ -52,6 +52,16 @@ int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
                          uint8_t *buf, size_t buf_len,
                          struct sockaddr_storage *from);
 
+// Answers the datagram `req` of `len` octets, from `from`, on `server`.
+typedef int (*scripted_answer_fn)(PCP_SOCKET server, const uint8_t *req,
+                                  int len, const struct sockaddr_storage *from);
+
+// Runs the client for about `ms` milliseconds, and passes each datagram of
+// at least 2 octets the server socket receives to `answer`. Returns the sum
+// of what `answer` returned.
+int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
+                        scripted_answer_fn answer);
+
 // the PCP header (RFC 6887 section 7.2)
 #define SCRIPTED_HEADER_LEN 24
 // the longest MAP or PEER body: PEER, version 2
