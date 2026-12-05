@@ -982,7 +982,6 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
         return NULL;
     }
 
-    handle_flow_event(f, FEV_RES_BEGIN + msg->recv_result, msg);
     handle_flow_event(f,
                       msg->recv_result <= PCP_RES_EXCESSIVE_REMOTE_PEERS
                           ? (pcp_flow_event_e)(FEV_RES_BEGIN + msg->recv_result)
