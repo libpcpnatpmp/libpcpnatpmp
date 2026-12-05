@@ -537,6 +537,14 @@ int main(int argc, char *argv[]) {
 
     parse_params(&p, argc, argv);
 
+    // pcp_servers lists the -s servers last first
+    if (p.pcp_servers && p.pcp_servers->version != p.pcp_version) {
+        fprintf(stderr,
+                "Warning: -v %d after the last -s has no effect; "
+                "put -v before -s.\n",
+                p.pcp_version);
+    }
+
     if ((p.int_addr) &&
         (0 != sock_pton(p.int_addr, (struct sockaddr *)&source_ip))) {
         fprintf(stderr, "Entered invalid internal address!\n");

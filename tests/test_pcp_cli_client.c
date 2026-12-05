@@ -343,6 +343,42 @@ static void test_silent_server(void) {
     CLOSE(silent);
 }
 
+// The invalid -i makes the client exit before it sends anything.
+static void test_version_after_server(void) {
+    // each argv ends in NULL: the longest has 12 entries
+    static struct {
+        char *argv[13];
+        int warns;
+    } cases[] = {
+        {{"pcpnatpmpc", "-s", "127.0.0.1", "-v", "0", "-d", "-i", "bad"}, 1},
+        {{"pcpnatpmpc", "-v", "0", "-s", "127.0.0.1", "-d", "-i", "bad"}, 0},
+        {{"pcpnatpmpc", "-s", "127.0.0.1", "-s", "127.0.0.2", "-v", "0", "-d",
+          "-i", "bad"},
+         1},
+        {{"pcpnatpmpc", "-v", "0", "-s", "127.0.0.1", "-v", "2", "-s",
+          "127.0.0.2", "-d", "-i", "bad"},
+         0},
+        {{"pcpnatpmpc", "-s", "127.0.0.1", "-v", "0", "-s", "127.0.0.2", "-v",
+          "1", "-d", "-i", "bad"},
+         1},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int argc = 0;
+        cli_run_result_t result;
+
+        while (cases[i].argv[argc]) {
+            argc++;
+        }
+        result = run_cli(argc, cases[i].argv);
+        expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data, "after the last -s") ==
+             cases[i].warns);
+        free_cli_run_result(&result);
+    }
+}
+
 static void test_ipv6_server_cases(void) {
     const char *use_ipv6_socket = getenv("PCP_USE_IPV6_SOCKET");
     test_pcp_server_config_t config;
@@ -467,6 +503,7 @@ int main(void) {
     test_ipv4_server_cases();
     test_silent_server();
     test_ipv6_server_cases();
+    test_version_after_server();
     test_map_options();
 
     PD_SOCKET_CLEANUP();
