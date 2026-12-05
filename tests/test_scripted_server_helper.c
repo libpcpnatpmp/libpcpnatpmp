@@ -154,14 +154,15 @@ void scripted_server_send(PCP_SOCKET server, const uint8_t *resp, size_t len,
 
 void scripted_answer_announce(PCP_SOCKET server,
                               const struct sockaddr_storage *to,
-                              uint16_t result, uint8_t external_ip_octet) {
+                              uint16_t result, uint8_t external_ip_octet,
+                              uint32_t epoch) {
     uint8_t resp[12] = {0};
-    uint32_t epoch = htonl(1000);
+    uint32_t epoch_be = htonl(epoch);
     uint16_t code = htons(result);
 
     resp[1] = 0x80 | NATPMP_OPCODE_ANNOUNCE;
     memcpy(resp + 2, &code, sizeof(code));
-    memcpy(resp + 4, &epoch, sizeof(epoch));
+    memcpy(resp + 4, &epoch_be, sizeof(epoch_be));
     resp[8] = resp[9] = resp[10] = resp[11] = external_ip_octet;
     scripted_server_send(server, resp, sizeof(resp), to);
 }
