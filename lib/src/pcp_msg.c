@@ -350,6 +350,16 @@ static pcp_errno build_pcp_sadscp(pcp_server_t *server, pcp_flow_t *flow,
 #endif
 
 #ifndef PCP_DISABLE_NATPMP
+// Fails a flow that a NAT-PMP request cannot express. The PCP result code in
+// `result` is what the flow reports, as if a PCP server had refused it.
+static pcp_errno refuse_natpmp(pcp_flow_t *flow, uint8_t result,
+                               const char *why) {
+    PCP_LOG(PCP_LOGLVL_WARN, "NAT-PMP cannot send flow %d: %s",
+            flow->key_bucket, why);
+    flow->recv_result = result;
+    return PCP_ERR_UNSUP_VERSION;
+}
+
 static pcp_errno build_natpmp_msg(pcp_flow_t *flow) {
     nat_pmp_announce_req_t *ann_msg;
     nat_pmp_map_req_t *map_info;
@@ -363,6 +373,23 @@ static pcp_errno build_natpmp_msg(pcp_flow_t *flow) {
         return PCP_RES_SUCCESS;
 
     case PCP_OPCODE_MAP:
+        // NAT-PMP has no options; sent without them, the mapping would
+        // ignore the asked-for port, open to every peer, or be for this
+        // host. A delete (lifetime 0) needs none, so it always goes out.
+        if (flow->lifetime != 0) {
+            if (flow->pfailure_option_present) {
+                return refuse_natpmp(flow, PCP_RES_UNSUPP_OPTION,
+                                     "it has no PREFER_FAILURE option");
+            }
+            if (flow->filter_option_present) {
+                return refuse_natpmp(flow, PCP_RES_UNSUPP_OPTION,
+                                     "it has no FILTER option");
+            }
+            if (flow->third_party_option_present) {
+                return refuse_natpmp(flow, PCP_RES_UNSUPP_OPTION,
+                                     "it has no THIRD_PARTY option");
+            }
+        }
         map_info = (nat_pmp_map_req_t *)flow->pcp_msg_buffer;
         switch (flow->kd.map_peer.protocol) {
         case IPPROTO_TCP:
@@ -372,7 +399,8 @@ static pcp_errno build_natpmp_msg(pcp_flow_t *flow) {
             map_info->opcode = NATPMP_OPCODE_MAP_UDP;
             break;
         default:
-            return PCP_RES_UNSUPP_PROTOCOL;
+            return refuse_natpmp(flow, PCP_RES_UNSUPP_PROTOCOL,
+                                 "it maps only TCP and UDP");
         }
         map_info->ver = 0;
         map_info->lifetime = htonl(flow->lifetime);
@@ -383,7 +411,8 @@ static pcp_errno build_natpmp_msg(pcp_flow_t *flow) {
         return PCP_RES_SUCCESS;
 
     default:
-        return PCP_RES_UNSUPP_OPCODE;
+        return refuse_natpmp(flow, PCP_RES_UNSUPP_OPCODE,
+                             "it has no PEER or SADSCP request");
     }
 }
 #endif
@@ -464,7 +493,10 @@ void *build_pcp_msg(pcp_flow_t *flow) {
     }
 
     if (ret < 0) {
-        PCP_LOG(PCP_LOGLVL_ERR, "%s", "Unsupported operation.");
+        // refuse_natpmp() has logged why
+        if (pcp_server->pcp_version != 0) {
+            PCP_LOG(PCP_LOGLVL_ERR, "%s", "Unsupported operation.");
+        }
         free(flow->pcp_msg_buffer);
         flow->pcp_msg_buffer = NULL;
         flow->pcp_msg_len = 0;

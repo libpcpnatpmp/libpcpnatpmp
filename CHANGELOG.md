@@ -57,6 +57,8 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - After a server restart every client of it re-sent its mappings at once. A client now waits a random time of up to 5 seconds first (RFC 6887, 14.2.1).
 - NAT-PMP requests were retried on PCP's schedule, first after 3 s and only three times. They now follow RFC 6886, 3.1: first after 250 ms, doubling, up to nine requests.
 - PCP requests and pings gave up after three tries, about 23 s. They now follow RFC 6887, 8.1.1, with no limit on tries and waits growing to 1024 s, bounded by the response timeout.
+- A PEER, or a MAP for a protocol other than TCP or UDP, sent to a NAT-PMP server built an empty request and waited until the timeout. It now fails at once with UNSUPP_OPCODE or UNSUPP_PROTOCOL, as a PCP server would answer.
+- A MAP with PREFER_FAILURE, FILTER or THIRD_PARTY sent to a NAT-PMP server went out without the option and succeeded, giving a mapping on another port, open to every peer, or for the client itself. It now fails at once with UNSUPP_OPTION.
 
 ## [1.0.0] - 2026-05-14
 

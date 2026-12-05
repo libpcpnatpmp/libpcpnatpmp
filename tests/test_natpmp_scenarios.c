@@ -271,7 +271,13 @@ typedef enum {
     S_END, // 0, so the steps after a row's last one end it
     // client; the flow is in slot `slot`
     S_MAP,      // new MAP of protocol a, from 127.0.0.1:b, for c s
+    S_MAP_EXT,  // as S_MAP, suggesting external port b
+    S_PEER,     // as S_MAP, a PEER to 8.8.8.8:9
     S_LIFETIME, // pcp_flow_set_lifetime(c)
+    // option setters; b is the return expected, -1 not checked
+    S_FILTER,         // only 10.0.0.0/8 may send
+    S_PREFER_FAILURE, // needs S_MAP_EXT
+    S_THIRD_PARTY,    // for 10.0.0.5
     S_CLOSE,
     S_TERMINATE, // pcp_terminate(ctx, 1); later runs are gateway only
     // gateway
@@ -529,6 +535,70 @@ static const scenario_t scenarios[] = {
       {S_RUN, 1000},
       {S_EXPECT_STATE, pcp_state_failed, 0, 0, 0}},
      "the client ignores ICMP Port Unreachable and waits for its timeout"},
+    // RFC 6886 section 3.3: a NAT-PMP request maps only UDP or TCP and
+    // has no options. A request it cannot carry fails at once, with the
+    // code a PCP server would give (RFC 6887 section 7.4), and sends nothing.
+    {"PEER",
+     {{S_PEER, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_OPCODE, 0, 0},
+      {S_EXPECT_MAP_REQUESTS, 0}}},
+    {"protocol other than TCP or UDP",
+     {{S_MAP, 47, 1234, 3600, 0}, // GRE
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_PROTOCOL, 0, 0},
+      {S_EXPECT_MAP_REQUESTS, 0}}},
+    {"PREFER_FAILURE",
+     {{S_MAP_EXT, IPPROTO_TCP, 1234, 3600, 0},
+      {S_PREFER_FAILURE, 0, PCP_ERR_SUCCESS, 0, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_OPTION, 0, 0},
+      {S_EXPECT_MAP_REQUESTS, 0}}},
+    {"FILTER",
+     {{S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_FILTER, 0, PCP_ERR_SUCCESS, 0, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_OPTION, 0, 0},
+      {S_EXPECT_MAP_REQUESTS, 0}}},
+    {"THIRD_PARTY",
+     {{S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_THIRD_PARTY, 0, PCP_ERR_SUCCESS, 0, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_OPTION, 0, 0},
+      {S_EXPECT_MAP_REQUESTS, 0}}},
+    // RFC 6886 section 3.4: no option applies to a delete, so it goes out
+    {"FILTER on a delete",
+     {{S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_FILTER, 0, PCP_ERR_SUCCESS, 0, 0},
+      {S_LIFETIME, 0, 0, 0, 0},
+      {S_RUN, 300},
+      {S_EXPECT_MAP_REQUESTS, 1},
+      {S_EXPECT_DELETES, 1}}},
+    // refused on a mapped flow, which then stays mapped and is deleted on
+    // close (RFC 6886 section 3.4)
+    {"FILTER on a mapped flow",
+     {{S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0},
+      {S_FILTER, 0, PCP_ERR_UNSUP_VERSION, 0, 0},
+      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0},
+      {S_CLOSE, 0, 0, 0, 0},
+      {S_RUN, 300},
+      {S_EXPECT_DELETES, 1},
+      {S_EXPECT_TABLE, 0}}},
+    // as above, but the reply to the MAP is lost: the gateway may hold the
+    // mapping all the same
+    {"FILTER on a sent, unanswered MAP",
+     {{S_GW_DROP, -1},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 100},
+      {S_EXPECT_TABLE, 1},
+      {S_FILTER, 0, PCP_ERR_UNSUP_VERSION, 0, 0},
+      {S_GW_DROP, 0},
+      {S_CLOSE, 0, 0, 0, 0},
+      {S_RUN, 500},
+      {S_EXPECT_DELETES, 1},
+      {S_EXPECT_TABLE, 0}}},
 };
 
 static const scenario_t *cur;
@@ -559,7 +629,10 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
     static pcp_ctx_t *ctx;
     static pcp_flow_t *flows[MAX_FLOWS];
     const step_t *s;
+    struct sockaddr_storage internal, ext, peer, other;
 
+    TEST(sock_pton("8.8.8.8:9", (struct sockaddr *)&peer) == 0);
+    TEST(sock_pton("10.0.0.5", (struct sockaddr *)&other) == 0);
     memset(&gw, 0, sizeof(gw));
     memset(flows, 0, sizeof(flows));
     gw.other = PCP_INVALID_SOCKET;
@@ -579,17 +652,38 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
          cur_step++, s++) {
         pcp_flow_info_t info;
         char addr[32];
+        pcp_errno ret = PCP_ERR_SUCCESS;
 
         switch (s->op) {
         case S_MAP:
+        case S_MAP_EXT:
+        case S_PEER:
             expect("client", ctx != NULL, 1);
             expect("free slot",
                    s->slot >= 0 && s->slot < MAX_FLOWS && !flows[s->slot], 1);
             TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%ld", s->b) <
                  (int)sizeof(addr));
-            flows[s->slot] = pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL,
-                                          (uint8_t)s->a, (uint32_t)s->c, NULL);
+            TEST(sock_pton(addr, (struct sockaddr *)&internal) == 0);
+            TEST(snprintf(addr, sizeof(addr), "0.0.0.0:%ld", s->b) <
+                 (int)sizeof(addr));
+            TEST(sock_pton(addr, (struct sockaddr *)&ext) == 0);
+            flows[s->slot] = pcp_new_flow(
+                ctx, (struct sockaddr *)&internal,
+                s->op == S_PEER ? (struct sockaddr *)&peer : NULL,
+                s->op == S_MAP_EXT ? (struct sockaddr *)&ext : NULL,
+                (uint8_t)s->a, (uint32_t)s->c, NULL);
             TEST(flows[s->slot] != NULL);
+            break;
+        case S_FILTER:
+            ret = pcp_flow_set_filter_opt(flow_at(flows, s->slot),
+                                          (struct sockaddr *)&other, 8);
+            break;
+        case S_PREFER_FAILURE:
+            ret = pcp_flow_set_prefer_failure_opt(flow_at(flows, s->slot));
+            break;
+        case S_THIRD_PARTY:
+            ret = pcp_flow_set_3rd_party_opt(flow_at(flows, s->slot),
+                                             (struct sockaddr *)&other);
             break;
         case S_LIFETIME:
             pcp_flow_set_lifetime(flow_at(flows, s->slot), (uint32_t)s->c);
@@ -703,6 +797,11 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
         }
         case S_END:
             break;
+        }
+        if ((s->op == S_FILTER || s->op == S_PREFER_FAILURE ||
+             s->op == S_THIRD_PARTY) &&
+            s->b != -1) {
+            expect("setter return", ret, s->b);
         }
     }
     // a version-2 client must have asked in PCP first, and fallen back,
