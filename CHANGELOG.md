@@ -15,6 +15,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcp_set_response_timeout()`: how long a server that does not answer is given from the first request before its flows fail (default 10000 ms; 0 resends until the server answers, for NAT-PMP and PCP alike).
 - Log lines name a NAT-PMP gateway as such and show the server's protocol version.
 - `pcpnatpmpc` warns about a `-v` after the last `-s`: it has no effect.
+- `pcpnatpmpc -v` with no `-s` applies to the gateways auto-discovery finds.
 - `pcpnatpmpc` says why a flow failed: the result code the server refused it with, or that there was none because the server did not answer or the request could not be sent.
 
 ### Fixed

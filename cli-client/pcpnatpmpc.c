@@ -592,6 +592,10 @@ int main(int argc, char *argv[]) {
     } else {
         p.ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
     }
+    // -v with no -s: the gateways pcp_init() found take it
+    if (!p.pcp_servers) {
+        pcp_set_server_version(p.ctx, p.pcp_version);
+    }
 
     for (server = p.pcp_servers; server != NULL; server = server->next) {
         struct sockaddr *sa;
