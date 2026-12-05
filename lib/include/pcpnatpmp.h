@@ -126,7 +126,9 @@ typedef struct pcp_socket_vt_s {
 #define DISABLE_AUTODISCOVERY 0
 pcp_ctx_t *pcp_init(uint8_t autodiscovery, pcp_socket_vt_t *socket_vt);
 
-// returns internal pcp server ID, -1 => error occurred
+// returns internal pcp server ID, or a negative pcp_errno:
+// PCP_ERR_UNSUP_VERSION for a version above PCP_MAX_SUPPORTED_VERSION, or
+// for version 0 (NAT-PMP, IPv4 only) with an IPv6 address
 int pcp_add_server(pcp_ctx_t *ctx, struct sockaddr *pcp_server,
                    uint8_t pcp_version);
 

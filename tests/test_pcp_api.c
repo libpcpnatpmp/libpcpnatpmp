@@ -419,6 +419,9 @@ int main(void) {
          PCP_ERR_UNSUP_VERSION);
     TEST(get_pcp_server(ctx, 0)->pcp_version == 0);
     TEST(pcp_set_server_version(NULL, 0) == PCP_ERR_BAD_ARGS);
+    TEST(pcp_add_server(ctx, Sock_pton("[::2]:5351"), 0) ==
+         PCP_ERR_UNSUP_VERSION);
+    TEST(pcp_add_server(ctx, Sock_pton("[::ffff:127.0.0.2]:5351"), 0) >= 0);
     pcp_terminate(ctx, 1);
 
     printf("Tests succeeded.\n\n");

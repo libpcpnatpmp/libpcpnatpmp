@@ -20,6 +20,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 
 ### Fixed
 
+- `pcp_add_server()` refuses version 0 for an IPv6 address with `PCP_ERR_UNSUP_VERSION`: NAT-PMP runs over IPv4 only (RFC 6886).
 - A flow from a global IPv6 address through a link-local server (the usual
   default router) got no matching replies, since its key kept the source's
   scope while each reply's key has none. Only a link-local source now keeps a
