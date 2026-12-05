@@ -195,6 +195,20 @@ static int pulse_now(pcp_ctx_t *ctx, pcp_flow_t *flow, PCP_SOCKET server,
     return requests;
 }
 
+// set when the client logs a request sent as NAT-PMP or as PCP v2
+static int logged_natpmp, logged_pcp;
+
+static void check_sent_line(pcp_loglvl_e level, const char *msg) {
+    (void)level;
+    if (strstr(msg, "Sent MSG to NAT-PMP gateway") &&
+        strstr(msg, "(version 0,")) {
+        logged_natpmp = 1;
+    }
+    if (strstr(msg, "Sent MSG to PCP server") && strstr(msg, "(version 2,")) {
+        logged_pcp = 1;
+    }
+}
+
 // Pulses until the gateway gets the client's ANNOUNCE ping, and answers it,
 // so the requests of the client's flows follow.
 static void answer_ping(pcp_ctx_t *ctx, PCP_SOCKET server) {
@@ -224,9 +238,12 @@ int main(void) {
     pcp_flow_t *flow, *ping;
 
     pcp_log_level = PCP_LOGLVL_NONE;
+    pcp_set_loggerfn(check_sent_line);
     PD_SOCKET_STARTUP();
     server = scripted_server_open(&server_port);
     ctx = scripted_client(0, server_port);
+    // after pcp_init(), which takes PCP_LOG_LEVEL from the environment
+    pcp_log_level = PCP_LOGLVL_INFO;
     new_flow(ctx);
 
     // long enough for the first five attempts: 250 + 500 + 1000 + 2000 ms
@@ -245,16 +262,20 @@ int main(void) {
         }
     }
 
+    TEST(logged_natpmp && !logged_pcp);
     pcp_terminate(ctx, 0);
 
     // A PCP server keeps PCP's schedule: the first retry after PCP_RETX_IRT
     ctx = scripted_client(2, server_port);
+    pcp_log_level = PCP_LOGLVL_INFO;
     new_flow(ctx);
     requests = record_requests(ctx, server, 2, PCP_RETX_IRT + 500, arrived, 2);
     TEST(requests == 2);
     printf("PCP retry after %ld ms\n", arrived[1] - arrived[0]);
     TEST(arrived[1] - arrived[0] >= PCP_RETX_IRT - EARLY_MS);
+    TEST(logged_pcp);
     pcp_terminate(ctx, 0);
+    pcp_log_level = PCP_LOGLVL_NONE;
 
     // Without a time limit, the client keeps resending past the ninth
     // attempt and the flow does not fail. Waiting the attempts out takes

@@ -246,14 +246,15 @@ pcp_errno psd_add_pcp_server(pcp_ctx_t *ctx, struct sockaddr *sa,
 
     if (psd_fill_pcp_server_src(pcps)) {
         pcps->server_state = pss_unitialized;
-        PCP_LOG(PCP_LOGLVL_INFO, "Failed to add PCP server %s",
+        PCP_LOG(PCP_LOGLVL_INFO, "Failed to add %s %s", pcp_server_kind(pcps),
                 pcps->pcp_server_paddr);
 
         PCP_LOG_END(PCP_LOGLVL_DEBUG);
         return PCP_ERR_UNKNOWN;
     }
 
-    PCP_LOG(PCP_LOGLVL_INFO, "Added PCP server %s", pcps->pcp_server_paddr);
+    PCP_LOG(PCP_LOGLVL_INFO, "Added %s %s (version %d)", pcp_server_kind(pcps),
+            pcps->pcp_server_paddr, pcps->pcp_version);
 
     PCP_LOG_END(PCP_LOGLVL_DEBUG);
     return (pcp_errno)pcps->index;
