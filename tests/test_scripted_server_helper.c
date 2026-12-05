@@ -56,6 +56,16 @@ pcp_ctx_t *scripted_client(uint8_t version, int port) {
     return ctx;
 }
 
+int scripted_server_wait(pcp_ctx_t *ctx, PCP_SOCKET server) {
+    struct timeval tout = {0, 10000};
+    fd_set fds;
+
+    pcp_pulse(ctx, NULL);
+    FD_ZERO(&fds);
+    FD_SET(server, &fds);
+    return select((int)server + 1, &fds, NULL, NULL, &tout) > 0;
+}
+
 int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
                          uint8_t *buf, size_t buf_len,
                          struct sockaddr_storage *from) {
@@ -68,13 +78,7 @@ int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
     timeval_align(&end);
     for (gettimeofday(&now, NULL); timeval_comp(&now, &end) < 0;
          gettimeofday(&now, NULL)) {
-        struct timeval tout = {0, 10000};
-        fd_set fds;
-
-        pcp_pulse(ctx, NULL);
-        FD_ZERO(&fds);
-        FD_SET(server, &fds);
-        if (select((int)server + 1, &fds, NULL, NULL, &tout) > 0 && !got) {
+        if (scripted_server_wait(ctx, server) && !got) {
             socklen_t from_len = sizeof(*from);
             got = (int)recvfrom(server, (char *)buf, (int)buf_len, 0,
                                 (struct sockaddr *)from, &from_len);

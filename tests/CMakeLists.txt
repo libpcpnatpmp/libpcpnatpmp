@@ -113,6 +113,7 @@ add_executable (test_error_lifetime ${TEST_ERROR_LIFETIME_SOURCES})
 set (TEST_LIFETIME_CAP_SOURCES
     test_lifetime_cap.c
     ${TEST_PCP_SERVER_HELPER_SOURCES}
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES}
 )
 add_executable (test_lifetime_cap ${TEST_LIFETIME_CAP_SOURCES})
 set (TEST_SHORT_ERROR_WAIT_SOURCES
