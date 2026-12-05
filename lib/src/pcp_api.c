@@ -119,6 +119,18 @@ pcp_errno pcp_set_server_version(pcp_ctx_t *ctx, uint8_t pcp_version) {
     return PCP_ERR_SUCCESS;
 }
 
+static pcp_clock_fn clock_fn;
+
+void pcp_set_clock_fn(pcp_clock_fn fn) { clock_fn = fn; }
+
+void pcp_gettime(struct timeval *now) {
+    if (clock_fn) {
+        clock_fn(now);
+    } else {
+        gettimeofday(now, NULL);
+    }
+}
+
 void pcp_set_restart_delay(pcp_ctx_t *ctx, uint32_t max_ms) {
     if (ctx) {
         if (max_ms > 5000) {
@@ -260,6 +272,7 @@ pcp_fstate_e pcp_wait(pcp_flow_t *flow, int timeout, int exit_on_partial_res) {
         break;
     }
 
+    // a wait sleeps in select(), in real time, so its end is real time too
     gettimeofday(&tout_end, NULL);
     tout_end.tv_usec += (timeout * 1000) % 1000000;
     tout_end.tv_sec += tout_end.tv_usec / 1000000;
@@ -355,7 +368,7 @@ static inline void init_flow(pcp_flow_t *f, pcp_server_t *s, int lifetime,
             break;
         }
 
-        gettimeofday(&curtime, NULL);
+        pcp_gettime(&curtime);
         f->lifetime = lifetime;
         f->timeout = curtime;
 
