@@ -136,7 +136,7 @@ static int resolve_free(char *host_name, const char *port,
                 ((struct sockaddr_in *)sa)->sin_addr.s_addr = INADDR_ANY;
             } else if (host_name == NULL) {
                 memset(&((struct sockaddr_in6 *)sa)->sin6_addr, 0,
-                       sizeof(struct sockaddr_in6));
+                       sizeof(struct in6_addr));
             }
             break;
         }
