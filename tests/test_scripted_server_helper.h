@@ -41,6 +41,10 @@ pcp_ctx_t *scripted_client(uint8_t version, int port);
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
                          size_t req_len, struct sockaddr_storage *from);
 
+// Runs the client once, then waits up to 10 ms for a datagram on `server`.
+// Returns 1 when one is waiting.
+int scripted_server_wait(pcp_ctx_t *ctx, PCP_SOCKET server);
+
 // Runs the client for `ms` milliseconds by the clock, as select() may sleep
 // longer than asked. Returns the length of the first datagram the server
 // socket receives in that time, at least a PCP MAP request, or 0.

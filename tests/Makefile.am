@@ -161,7 +161,7 @@ test_error_lifetime_SOURCES = test_error_lifetime.c $(TEST_PCP_SERVER_HELPER_SOU
 test_error_lifetime_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_error_lifetime_LDFLAGS = -static
 
-test_lifetime_cap_SOURCES = test_lifetime_cap.c $(TEST_PCP_SERVER_HELPER_SOURCES)
+test_lifetime_cap_SOURCES = test_lifetime_cap.c $(TEST_PCP_SERVER_HELPER_SOURCES) $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_lifetime_cap_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_lifetime_cap_LDFLAGS = -static
 
