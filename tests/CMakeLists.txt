@@ -42,7 +42,8 @@ set (TEST_FLOW_NOTIFY_SOURCES
 )
 add_executable (test_flow_notify ${TEST_FLOW_NOTIFY_SOURCES})
 add_executable (test_event_handler test_event_handler.c)
-add_executable (test_epoch_check test_epoch_check.c)
+add_executable (test_epoch_check test_epoch_check.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 add_executable (test_gateway test_gateway.c)
 set (TEST_LIFETIME_RENEWAL_SOURCES
     test_lifetime_renewal.c

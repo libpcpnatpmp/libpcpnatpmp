@@ -89,7 +89,7 @@ test_event_handler_SOURCES = test_event_handler.c
 test_event_handler_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_event_handler_LDFLAGS = -static
 
-test_epoch_check_SOURCES = test_epoch_check.c
+test_epoch_check_SOURCES = test_epoch_check.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_epoch_check_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_epoch_check_LDFLAGS = -static
 

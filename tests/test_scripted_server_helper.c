@@ -66,16 +66,21 @@ int scripted_server_wait(pcp_ctx_t *ctx, PCP_SOCKET server) {
     return select((int)server + 1, &fds, NULL, NULL, &tout) > 0;
 }
 
+// `*end` gets the time `ms` milliseconds from now.
+static void deadline(int ms, struct timeval *end) {
+    gettimeofday(end, NULL);
+    end->tv_sec += ms / 1000;
+    end->tv_usec += (ms % 1000) * 1000;
+    timeval_align(end);
+}
+
 int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
                          uint8_t *buf, size_t buf_len,
                          struct sockaddr_storage *from) {
     struct timeval end, now;
     int got = 0;
 
-    gettimeofday(&end, NULL);
-    end.tv_sec += ms / 1000;
-    end.tv_usec += (ms % 1000) * 1000;
-    timeval_align(&end);
+    deadline(ms, &end);
     for (gettimeofday(&now, NULL); timeval_comp(&now, &end) < 0;
          gettimeofday(&now, NULL)) {
         if (scripted_server_wait(ctx, server) && !got) {
@@ -86,6 +91,29 @@ int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
         }
     }
     return got;
+}
+
+int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
+                        scripted_answer_fn answer) {
+    struct timeval end, now;
+    int sum = 0;
+
+    deadline(ms, &end);
+    for (gettimeofday(&now, NULL); timeval_comp(&now, &end) < 0;
+         gettimeofday(&now, NULL)) {
+        if (scripted_server_wait(ctx, server)) {
+            uint8_t req[1100];
+            struct sockaddr_storage from;
+            socklen_t from_len = sizeof(from);
+            int got = (int)recvfrom(server, (char *)req, sizeof(req), 0,
+                                    (struct sockaddr *)&from, &from_len);
+
+            if (got >= 2) {
+                sum += answer(server, req, got, &from);
+            }
+        }
+    }
+    return sum;
 }
 
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
