@@ -109,6 +109,43 @@ char *Sock_ntop(const struct sockaddr *sa, socklen_t salen) {
     return (ptr);
 }
 
+// Resolves host_name and port into sa, and frees host_name. Without a
+// host_name, getaddrinfo() gives a loopback address; sa gets the any
+// address of that family instead.
+static int resolve_free(char *host_name, const char *port,
+                        struct sockaddr *sa) {
+    struct addrinfo hints, *servinfo, *p;
+    int rv;
+
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_flags = AI_V4MAPPED;
+
+    rv = getaddrinfo(host_name, port, &hints, &servinfo);
+    if (rv != 0) {
+        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(rv));
+        free(host_name);
+        return -2;
+    }
+
+    for (p = servinfo; p != NULL; p = p->ai_next) {
+        if ((p->ai_family == AF_INET) || (p->ai_family == AF_INET6)) {
+            memcpy(sa, p->ai_addr, SA_LEN(p->ai_addr));
+            if (host_name == NULL && p->ai_family == AF_INET) {
+                ((struct sockaddr_in *)sa)->sin_addr.s_addr = INADDR_ANY;
+            } else if (host_name == NULL) {
+                memset(&((struct sockaddr_in6 *)sa)->sin6_addr, 0,
+                       sizeof(struct sockaddr_in6));
+            }
+            break;
+        }
+    }
+    freeaddrinfo(servinfo);
+    free(host_name);
+    return 0;
+}
+
 int sock_pton(const char *cp, struct sockaddr *sa) {
     const char *ip_end;
     char *host_name = NULL;
@@ -160,52 +197,7 @@ int sock_pton(const char *cp, struct sockaddr *sa) {
         }
     }
 
-    // getaddrinfo for host
-    {
-        struct addrinfo hints, *servinfo, *p;
-        int rv;
-
-        memset(&hints, 0, sizeof hints);
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_DGRAM;
-        hints.ai_flags = AI_V4MAPPED;
-
-        if ((rv = getaddrinfo(host_name, port, &hints, &servinfo)) != 0) {
-            fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(rv));
-            if (host_name)
-                free(host_name);
-            return -2;
-        }
-
-        for (p = servinfo; p != NULL; p = p->ai_next) {
-            if ((p->ai_family == AF_INET) || (p->ai_family == AF_INET6)) {
-                memcpy(sa, p->ai_addr, SA_LEN(p->ai_addr));
-                if (host_name == NULL) { // getaddrinfo returns localhost ip if
-                                         // hostname is null
-                    switch (p->ai_family) {
-                    case AF_INET:
-                        ((struct sockaddr_in *)sa)->sin_addr.s_addr =
-                            INADDR_ANY;
-                        break;
-                    case AF_INET6:
-                        memset(&((struct sockaddr_in6 *)sa)->sin6_addr, 0,
-                               sizeof(struct sockaddr_in6));
-                        break;
-                    default: // Should never happen LCOV_EXCL_START
-                        if (host_name)
-                            free(host_name);
-                        return -2;
-                    } // LCOV_EXCL_STOP
-                }
-                break;
-            }
-        }
-        freeaddrinfo(servinfo);
-    }
-
-    if (host_name)
-        free(host_name);
-    return 0;
+    return resolve_free(host_name, port, sa);
 }
 
 struct sockaddr *Sock_pton(const char *cp) {
@@ -325,47 +317,9 @@ int sock_pton_with_prefix(const char *cp, struct sockaddr *sa,
         }
     }
 
-    // getaddrinfo for host
-    {
-        struct addrinfo hints, *servinfo, *p;
-        int rv;
-
-        memset(&hints, 0, sizeof hints);
-        hints.ai_family = AF_UNSPEC;
-        hints.ai_socktype = SOCK_DGRAM;
-        hints.ai_flags = AI_V4MAPPED;
-
-        if ((rv = getaddrinfo(host_name, port, &hints, &servinfo)) != 0) {
-            fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(rv));
-            if (host_name)
-                free(host_name);
-            return -2;
-        }
-
-        for (p = servinfo; p != NULL; p = p->ai_next) {
-            if ((p->ai_family == AF_INET) || (p->ai_family == AF_INET6)) {
-                memcpy(sa, p->ai_addr, SA_LEN(p->ai_addr));
-                if (host_name == NULL) { // getaddrinfo returns localhost ip if
-                                         // hostname is null
-                    switch (p->ai_family) {
-                    case AF_INET6:
-                        memset(&((struct sockaddr_in6 *)sa)->sin6_addr, 0,
-                               sizeof(struct sockaddr_in6));
-                        break;
-                    default: // Should never happen LCOV_EXCL_START
-                        if (host_name)
-                            free(host_name);
-                        return -2;
-                    } // LCOV_EXCL_STOP
-                }
-                break;
-            }
-        }
-        freeaddrinfo(servinfo);
+    if (resolve_free(host_name, port, sa) != 0) {
+        return -2;
     }
-
-    if (host_name)
-        free(host_name);
 
     if (!prefix_given) {
         *int_prefix = (sa->sa_family == AF_INET) ? 32 : 128;
