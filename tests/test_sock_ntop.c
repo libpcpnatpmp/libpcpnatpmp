@@ -63,6 +63,26 @@ int main(void) {
     TEST(-2 == sock_pton("10.10.250d.22.11:1234", (struct sockaddr *)&sa));
     TEST(0 == sock_pton("localhost:1234", (struct sockaddr *)&sa));
     TEST(0 == sock_pton(":1234", (struct sockaddr *)&sa));
+    {
+        /* A host-less address that resolves to IPv6 fills only a
+         * sockaddr_in6, so the bytes after one must stay untouched.
+         * getaddrinfo() decides the family; IPv4 does not reach that code. */
+        struct {
+            struct sockaddr_in6 sa6;
+            unsigned char guard[16];
+        } buf;
+        size_t i;
+
+        memset(&buf, 0xA5, sizeof(buf));
+        TEST(0 == sock_pton(":1234", (struct sockaddr *)&buf.sa6));
+        if (buf.sa6.sin6_family == AF_INET6) {
+            for (i = 0; i < sizeof(buf.guard); i++) {
+                TEST(buf.guard[i] == 0xA5);
+            }
+        } else {
+            printf("\":1234\" resolved to IPv4: overflow check skipped\n");
+        }
+    }
     TEST(0 == sock_pton("localhost", (struct sockaddr *)&sa));
     TEST(0 == sock_pton("::1", (struct sockaddr *)&sa));
     TEST(-2 == sock_pton("[::1:1234", (struct sockaddr *)&sa));
