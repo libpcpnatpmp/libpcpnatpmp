@@ -192,7 +192,8 @@ void *pcp_flow_get_user_data(pcp_flow_t *f);
  * Set 3rd party option to the existing message flow info. Valid only for a
  * MAP or PEER flow, with an AF_INET or AF_INET6 address other than the flow's
  * source address; otherwise returns PCP_ERR_BAD_ARGS and leaves the flow
- * unchanged.
+ * unchanged. A flow a NAT-PMP gateway has mapped cannot carry it: the call
+ * returns PCP_ERR_UNSUP_VERSION and leaves the flow unchanged.
  */
 pcp_errno pcp_flow_set_3rd_party_opt(pcp_flow_t *f,
                                      struct sockaddr *thirdp_addr);
@@ -234,7 +235,9 @@ int pcp_flow_set_location(pcp_flow_t *f, pcp_location_option_p loc);
  * For any other IPv6 address it is 1 to 128.
  * Valid only for a MAP flow. Any other flow, an invalid prefix length, a NULL
  * filter_ip or an address family other than AF_INET/AF_INET6 is logged, and
- * the call returns PCP_ERR_BAD_ARGS and leaves the flow unchanged.
+ * the call returns PCP_ERR_BAD_ARGS and leaves the flow unchanged. A flow a
+ * NAT-PMP gateway has mapped cannot carry it: the call returns
+ * PCP_ERR_UNSUP_VERSION and leaves the flow unchanged.
  */
 pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
                                   uint8_t filter_prefix);
@@ -242,7 +245,8 @@ pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
 /*
  * Append prefer failure option. Valid only for a MAP flow with a suggested
  * external port; for any other flow, returns PCP_ERR_BAD_ARGS and leaves
- * the flow unchanged.
+ * the flow unchanged. A flow a NAT-PMP gateway has mapped cannot carry
+ * it: the call returns PCP_ERR_UNSUP_VERSION and leaves the flow unchanged.
  */
 pcp_errno pcp_flow_set_prefer_failure_opt(pcp_flow_t *f);
 
