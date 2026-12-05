@@ -131,6 +131,16 @@ int pcp_add_server(pcp_ctx_t *ctx, struct sockaddr *pcp_server,
                    uint8_t pcp_version);
 
 /*
+ * Sets the version of every server added so far, as pcp_add_server() sets
+ * it for one: 0 is NAT-PMP, and leaves IPv6 servers as they are. pcp_init()
+ * with ENABLE_AUTODISCOVERY adds the default gateways as
+ * PCP_MAX_SUPPORTED_VERSION servers; call this after it, before creating flows,
+ * to start them at another version. Returns PCP_ERR_SUCCESS, PCP_ERR_BAD_ARGS
+ * for a NULL ctx, or PCP_ERR_UNSUP_VERSION above PCP_MAX_SUPPORTED_VERSION.
+ */
+pcp_errno pcp_set_server_version(pcp_ctx_t *ctx, uint8_t pcp_version);
+
+/*
  * Close socket fds and clean up all settings, frees all library buffers
  *      close_flows - signal end of flows to PCP servers
  */

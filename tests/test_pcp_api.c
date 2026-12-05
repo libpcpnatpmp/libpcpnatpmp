@@ -404,6 +404,21 @@ int main(void) {
     pcp_set_response_timeout(ctx, 0);
     TEST(ctx->response_timeout_ms == 0);
     pcp_set_response_timeout(NULL, 1000);
+    // pcp_set_server_version() changes every server added so far
+    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5351"), 2) == 0);
+#ifdef PCP_USE_IPV6_SOCKET
+    TEST(pcp_add_server(ctx, Sock_pton("[::1]:5351"), 1) == 1);
+#endif
+    TEST(pcp_set_server_version(ctx, 0) == PCP_ERR_SUCCESS);
+    TEST(get_pcp_server(ctx, 0)->pcp_version == 0);
+#ifdef PCP_USE_IPV6_SOCKET
+    // NAT-PMP is IPv4 only: the IPv6 server keeps its version
+    TEST(get_pcp_server(ctx, 1)->pcp_version == 1);
+#endif
+    TEST(pcp_set_server_version(ctx, PCP_MAX_SUPPORTED_VERSION + 1) ==
+         PCP_ERR_UNSUP_VERSION);
+    TEST(get_pcp_server(ctx, 0)->pcp_version == 0);
+    TEST(pcp_set_server_version(NULL, 0) == PCP_ERR_BAD_ARGS);
     pcp_terminate(ctx, 1);
 
     printf("Tests succeeded.\n\n");

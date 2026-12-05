@@ -90,6 +90,35 @@ int pcp_add_server(pcp_ctx_t *ctx, struct sockaddr *pcp_server,
     return res;
 }
 
+static int set_version_iter(pcp_server_t *s, void *data) {
+    uint8_t version = *(uint8_t *)data;
+
+    // NAT-PMP runs over IPv4 only (RFC 6886)
+    if (version == 0 && !IN6_IS_ADDR_V4MAPPED((struct in6_addr *)s->pcp_ip)) {
+        PCP_LOG(PCP_LOGLVL_INFO,
+                "Kept %s %s at version %d: NAT-PMP is IPv4 only",
+                pcp_server_kind(s), s->pcp_server_paddr, s->pcp_version);
+        return 0;
+    }
+    if (s->pcp_version != version) {
+        s->pcp_version = version;
+        PCP_LOG(PCP_LOGLVL_INFO, "Set %s %s to version %d", pcp_server_kind(s),
+                s->pcp_server_paddr, version);
+    }
+    return 0;
+}
+
+pcp_errno pcp_set_server_version(pcp_ctx_t *ctx, uint8_t pcp_version) {
+    if (!ctx) {
+        return PCP_ERR_BAD_ARGS;
+    }
+    if (pcp_version > PCP_MAX_SUPPORTED_VERSION) {
+        return PCP_ERR_UNSUP_VERSION;
+    }
+    pcp_db_foreach_server(ctx, set_version_iter, &pcp_version);
+    return PCP_ERR_SUCCESS;
+}
+
 void pcp_set_restart_delay(pcp_ctx_t *ctx, uint32_t max_ms) {
     if (ctx) {
         if (max_ms > 5000) {
