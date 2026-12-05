@@ -83,12 +83,12 @@ void scripted_server_send(PCP_SOCKET server, const uint8_t *resp, size_t len,
                           const struct sockaddr_storage *to);
 
 // Sends `to` a NAT-PMP ANNOUNCE response (RFC 6886 section 3.2) with
-// `result`, epoch 1000 and external address `external_ip_octet` in all four
-// octets.
+// `result`, external address `external_ip_octet` in all four octets and
+// `epoch`.
 void scripted_answer_announce(PCP_SOCKET server,
                               const struct sockaddr_storage *to,
-                              uint16_t result, uint8_t external_ip_octet);
-
+                              uint16_t result, uint8_t external_ip_octet,
+                              uint32_t epoch);
 // The state of `flow`, which has one server.
 pcp_flow_info_t scripted_flow_info(pcp_flow_t *flow);
 

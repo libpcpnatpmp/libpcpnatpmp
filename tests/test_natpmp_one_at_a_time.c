@@ -61,7 +61,7 @@ static void gateway(PCP_SOCKET server, unsigned answer, int seen[FLOWS]) {
         resp[1] = (uint8_t)(0x80 | req[1]);
         memcpy(resp + 4, &epoch, 4);
         if (req[1] == 0) {
-            scripted_answer_announce(server, &client, 0, 9);
+            scripted_answer_announce(server, &client, 0, 9, 1000);
             continue;
         }
         TEST(got >= 12);
@@ -279,7 +279,7 @@ int main(void) {
             }
             if (req[1] == 0) {
                 // external address request: answer at once with 9.9.9.9
-                scripted_answer_announce(server, &client, 0, 9);
+                scripted_answer_announce(server, &client, 0, 9, 1000);
             } else if (got >= 12) {
                 if (has_pending &&
                     memcmp(pending + 8, req + 4, 2) != 0) { // another port
