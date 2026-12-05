@@ -601,8 +601,13 @@ int main(int argc, char *argv[]) {
         struct sockaddr *sa;
 
         sa = Sock_pton(server->server);
-        if (sa) {
-            pcp_add_server(p.ctx, sa, server->version);
+        // -v is checked in parse_opt_version(), so this is version 0 on IPv6
+        if (sa && pcp_add_server(p.ctx, sa, server->version) ==
+                      PCP_ERR_UNSUP_VERSION) {
+            (void)fprintf(stderr,
+                          "-v 0 (NAT-PMP) needs an IPv4 server, not %s.\n",
+                          server->server);
+            exit(1);
         }
     }
 

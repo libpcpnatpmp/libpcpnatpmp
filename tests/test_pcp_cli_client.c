@@ -379,6 +379,18 @@ static void test_version_after_server(void) {
     }
 }
 
+// NAT-PMP is IPv4 only; the client exits before it sends anything
+static void test_natpmp_ipv6_server(void) {
+    char *argv[] = {"pcpnatpmpc", "-v", "0",  "-s",
+                    "[::1]",      "-d", "-i", "127.0.0.1:1234"};
+    cli_run_result_t result =
+        run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+
+    expect_exit_code(&result, 1);
+    TEST(contains_string(result.stderr_data, "needs an IPv4 server"));
+    free_cli_run_result(&result);
+}
+
 static void test_ipv6_server_cases(void) {
     const char *use_ipv6_socket = getenv("PCP_USE_IPV6_SOCKET");
     test_pcp_server_config_t config;
@@ -504,6 +516,7 @@ int main(void) {
     test_silent_server();
     test_ipv6_server_cases();
     test_version_after_server();
+    test_natpmp_ipv6_server();
     test_map_options();
 
     PD_SOCKET_CLEANUP();
