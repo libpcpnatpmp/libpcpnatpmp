@@ -13,6 +13,7 @@
 #include "default_config.h"
 #endif
 
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,6 +59,9 @@ typedef struct {
 // how the gateway spoils its MAP replies
 typedef enum { MANGLE_NONE, MANGLE_OPCODE, MANGLE_PORT } mangle_e;
 
+// where the gateway sends its MAP replies from
+typedef enum { FROM_GATEWAY, FROM_OTHER_ADDRESS } reply_from_e;
+
 typedef struct {
     PCP_SOCKET sock;
     int port;
@@ -66,12 +70,16 @@ typedef struct {
     // after about 3 s.
     uint32_t epoch_base;
     time_t start;
+    uint32_t epoch_speed;   // epoch seconds per 32 s of time; 0: 32
     uint16_t map_result;    // NAT-PMP result code for a MAP; 0 maps
     uint32_t max_lifetime;  // 0: grant the lifetime asked for
     int drop_replies;       // MAP replies to withhold after acting; -1: all
     uint16_t port_offset;   // a new mapping's external port is internal + this
     uint16_t delete_result; // NAT-PMP result code for a delete; 0 deletes
     mangle_e mangle;
+    uint16_t announce_result; // NAT-PMP result code for an ANNOUNCE
+    int no_natpmp;            // answer version 0 with Unsupported Version
+    PCP_SOCKET other;         // MAP replies go out from it when valid
     gw_mapping_t map[GW_MAX_MAPPINGS];
     int n_map;
     int pcp_requests, map_requests, deletes;
@@ -91,7 +99,9 @@ static void fake_clock(struct timeval *now) {
 static time_t fake_time(void) { return fake_base + (time_t)(fake_ms / 1000); }
 
 static uint32_t gw_epoch(const gateway_t *gw) {
-    return gw->epoch_base + (uint32_t)(fake_time() - gw->start);
+    uint32_t speed = gw->epoch_speed ? gw->epoch_speed : 32;
+
+    return gw->epoch_base + (uint32_t)(fake_time() - gw->start) * speed / 32;
 }
 
 static int gw_find(const gateway_t *gw, uint8_t opcode, uint16_t port) {
@@ -157,10 +167,10 @@ static void gw_answer(gateway_t *gw, const uint8_t *req, int len,
     PCP_SOCKET server = gw->sock;
 
     // RFC 6886 section 3.5: Unsupported Version to any other version
-    if (req[0] != 0) {
+    if (req[0] != 0 || gw->no_natpmp) {
         nat_pmp_inv_version_resp_t resp;
 
-        gw->pcp_requests++;
+        gw->pcp_requests += req[0] != 0;
         memset(&resp, 0, sizeof(resp));
         resp.opcode = (uint8_t)(0x80 | req[1]);
         resp.result = htons(NATPMP_UNSUPP_VERSION);
@@ -171,6 +181,7 @@ static void gw_answer(gateway_t *gw, const uint8_t *req, int len,
 
         memset(&resp, 0, sizeof(resp));
         resp.opcode = 0x80 | NATPMP_OPCODE_ANNOUNCE;
+        resp.result = htons(gw->announce_result);
         resp.epoch = htonl(gw_epoch(gw));
         resp.ext_ip = htonl(0x07070707); // 7.7.7.7, any public address
         scripted_server_send(server, (uint8_t *)&resp, sizeof(resp), from);
@@ -189,7 +200,9 @@ static void gw_answer(gateway_t *gw, const uint8_t *req, int len,
             resp.int_port = htons((uint16_t)(ntohs(resp.int_port) + 1));
         }
         if (gw->drop_replies == 0) {
-            scripted_server_send(server, (uint8_t *)&resp, sizeof(resp), from);
+            scripted_server_send(gw->other != PCP_INVALID_SOCKET ? gw->other
+                                                                 : server,
+                                 (uint8_t *)&resp, sizeof(resp), from);
         } else if (gw->drop_replies > 0) {
             gw->drop_replies--;
         }
@@ -202,12 +215,15 @@ static void gw_answer(gateway_t *gw, const uint8_t *req, int len,
 static int gw_wait(pcp_ctx_t *ctx, gateway_t *gw) {
     struct timeval tout = {0, 2000};
     PCP_SOCKET client = ctx ? pcp_get_socket(ctx) : PCP_INVALID_SOCKET;
-    int max = (int)gw->sock;
+    int max = -1;
     fd_set fds;
     int n;
 
     FD_ZERO(&fds);
-    FD_SET(gw->sock, &fds);
+    if (gw->sock != PCP_INVALID_SOCKET) {
+        FD_SET(gw->sock, &fds);
+        max = (int)gw->sock;
+    }
     if (client != PCP_INVALID_SOCKET) {
         FD_SET(client, &fds);
         max = (int)client > max ? (int)client : max;
@@ -217,7 +233,7 @@ static int gw_wait(pcp_ctx_t *ctx, gateway_t *gw) {
     if (n == 0) {
         return 0;
     }
-    if (FD_ISSET(gw->sock, &fds)) {
+    if (gw->sock != PCP_INVALID_SOCKET && FD_ISSET(gw->sock, &fds)) {
         uint8_t req[PCP_MAX_LEN];
         struct sockaddr_storage from;
         socklen_t from_len = sizeof(from);
@@ -259,14 +275,19 @@ typedef enum {
     S_CLOSE,
     S_TERMINATE, // pcp_terminate(ctx, 1); later runs are gateway only
     // gateway
-    S_GW_DROP,          // drop_replies = a
-    S_GW_RESULT,        // map_result = a
-    S_GW_MAX_LIFETIME,  // max_lifetime = a
-    S_GW_REBOOT,        // lose all mappings; the epoch starts again at 0
-    S_GW_PORT_OFFSET,   // port_offset = a
-    S_GW_DELETE_RESULT, // delete_result = a
-    S_GW_MANGLE,        // mangle = a
-    S_RESTART_DELAY,    // pcp_set_restart_delay(a ms)
+    S_GW_DROP,            // drop_replies = a
+    S_GW_RESULT,          // map_result = a
+    S_GW_MAX_LIFETIME,    // max_lifetime = a
+    S_GW_REBOOT,          // lose all mappings; the epoch starts again at 0
+    S_GW_PORT_OFFSET,     // port_offset = a
+    S_GW_DELETE_RESULT,   // delete_result = a
+    S_GW_MANGLE,          // mangle = a
+    S_GW_EPOCH_SPEED,     // epoch_speed = a
+    S_GW_ANNOUNCE_RESULT, // announce_result = a
+    S_GW_NO_NATPMP,       // no_natpmp = 1
+    S_GW_REPLY_FROM,      // MAP replies from a, a reply_from_e
+    S_GW_CLOSE,           // stop listening; requests get ICMP Port Unreachable
+    S_RESTART_DELAY,      // pcp_set_restart_delay(a ms)
     // runs the client and the gateway for a ms
     S_RUN,
     // checks
@@ -277,6 +298,7 @@ typedef enum {
     S_EXPECT_MAP_REQUESTS,
     S_EXPECT_EXT_PORT,  // the flow's external port is a
     S_EXPECT_SUGGESTED, // the last mapping request suggested port a
+    S_EXPECT_EXT_ADDR,  // the flow's external IPv4 address is a
 } step_op_e;
 
 typedef struct {
@@ -288,6 +310,10 @@ typedef struct {
 typedef struct {
     const char *name;
     step_t steps[MAX_STEPS];
+    // A row for a bug not fixed yet says what it is. A failed check then
+    // ends the row and is reported, and a pass fails the test, so that
+    // the fix removes the mark.
+    const char *known_bug;
 } scenario_t;
 
 // A 300 ms run is many loopback round trips; when no reply is dropped,
@@ -440,17 +466,85 @@ static const scenario_t scenarios[] = {
       {S_GW_MANGLE, MANGLE_NONE},
       {S_RUN, 1500},
       {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0}}},
+    // RFC 6886 section 3.6: an epoch that grows at 27/32 of the client's
+    // time is no reboot, as it stays above 7/8 of it less 2 s for up to
+    // 64 s; PCP's rule (RFC 6887 section 8.5), 15/16 less 2 s, takes it
+    // for a reboot after 22 s
+    {"epoch slower than real time",
+     {{S_GW_EPOCH_SPEED, 27},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_RUN, 35000},
+      {S_MAP, IPPROTO_TCP, 1235, 3600, 1},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 1},
+      {S_EXPECT_MAP_REQUESTS, 2}},
+     "the client checks the epoch by PCP's 15/16 rule, not NAT-PMP's 7/8"},
+    // RFC 6886 section 3.1: requests go one at a time; while the first
+    // flow waits for a reply, it alone is sent, and sent again after
+    // 250 ms
+    {"three flows sent one at a time",
+     {{S_GW_DROP, -1},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_MAP, IPPROTO_TCP, 1235, 3600, 1},
+      {S_MAP, IPPROTO_TCP, 1236, 3600, 2},
+      {S_RUN, 300},
+      {S_EXPECT_MAP_REQUESTS, 2}},
+     "the client sends every flow's request at once"},
+    // RFC 6886 section 3.3: a reply from an address other than the
+    // gateway's is dropped
+    {"replies from another address",
+     {{S_GW_REPLY_FROM, FROM_OTHER_ADDRESS},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_processing, 0, 0, 0},
+      {S_GW_REPLY_FROM, FROM_GATEWAY},
+      {S_RUN, 1500},
+      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0}}},
+    // RFC 6886 section 3.2: the address in a reply with a non-zero result
+    // is not defined, and is ignored; 3 is Network Failure. The client asks
+    // again only after 25 to 30 s.
+    {"external address with a non-zero result",
+     {{S_GW_ANNOUNCE_RESULT, 3},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_EXPECT_EXT_ADDR, 0},
+      {S_GW_ANNOUNCE_RESULT, 0},
+      {S_RUN, 30000},
+      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0},
+      {S_EXPECT_EXT_ADDR, 0x07070707}}},
+    // RFC 6886 section 3.5: a gateway that answers even version 0 with
+    // Unsupported Version speaks neither PCP nor NAT-PMP
+    {"Unsupported Version to NAT-PMP",
+     {{S_GW_NO_NATPMP},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 300},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_VERSION, 0, 0}},
+     "the flow reports result code 0"},
+    // RFC 6886 sections 3.1 and 3.8: an ICMP Port Unreachable means no
+    // NAT-PMP here, and the client stops at once, not after its timeout
+    {"no gateway listening",
+     {{S_GW_CLOSE},
+      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
+      {S_RUN, 1000},
+      {S_EXPECT_STATE, pcp_state_failed, 0, 0, 0}},
+     "the client ignores ICMP Port Unreachable and waits for its timeout"},
 };
 
 static const scenario_t *cur;
 static uint8_t cur_version;
 static int cur_step;
+static jmp_buf row_end; // a known bug or a skip ends the row here
 
 static void expect(const char *what, long got, long expected) {
     if (got != expected) {
         printf("%s, version %u, step %d: %s %ld, expected %ld\n", cur->name,
                cur_version, cur_step, what, got, expected);
-        exit(1);
+        if (!cur->known_bug) {
+            exit(1);
+        }
+        printf("  known bug: %s\n", cur->known_bug);
+        longjmp(row_end, 1);
     }
 }
 
@@ -460,12 +554,15 @@ static pcp_flow_t *flow_at(pcp_flow_t **flows, int slot) {
 }
 
 static void run_scenario(const scenario_t *sc, uint8_t version) {
-    gateway_t gw;
-    pcp_ctx_t *ctx;
-    pcp_flow_t *flows[MAX_FLOWS] = {NULL};
+    // static, as the steps change them and longjmp() comes back here
+    static gateway_t gw;
+    static pcp_ctx_t *ctx;
+    static pcp_flow_t *flows[MAX_FLOWS];
     const step_t *s;
 
     memset(&gw, 0, sizeof(gw));
+    memset(flows, 0, sizeof(flows));
+    gw.other = PCP_INVALID_SOCKET;
     gw.sock = scripted_server_open(&gw.port);
     // as if up for a while, so a reboot sets the epoch back
     gw.epoch_base = 1000;
@@ -475,6 +572,9 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
     pcp_set_restart_delay(ctx, 0);
     cur = sc;
     cur_version = version;
+    if (setjmp(row_end)) {
+        goto done;
+    }
     for (cur_step = 0, s = sc->steps; cur_step < MAX_STEPS && s->op != S_END;
          cur_step++, s++) {
         pcp_flow_info_t info;
@@ -522,6 +622,36 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
         case S_GW_MANGLE:
             gw.mangle = (mangle_e)s->a;
             break;
+        case S_GW_EPOCH_SPEED:
+            gw.epoch_speed = (uint32_t)s->a;
+            break;
+        case S_GW_ANNOUNCE_RESULT:
+            gw.announce_result = (uint16_t)s->a;
+            break;
+        case S_GW_NO_NATPMP:
+            gw.no_natpmp = 1;
+            break;
+        case S_GW_CLOSE:
+            CLOSE(gw.sock);
+            gw.sock = PCP_INVALID_SOCKET;
+            break;
+        case S_GW_REPLY_FROM:
+            if (gw.other != PCP_INVALID_SOCKET) {
+                CLOSE(gw.other);
+                gw.other = PCP_INVALID_SOCKET;
+            }
+            if (s->a == FROM_OTHER_ADDRESS) {
+                int port = gw.port; // only the address differs
+
+                gw.other = scripted_server_try_open("127.0.0.2", &port);
+                // macOS has only 127.0.0.1 on loopback
+                if (gw.other == PCP_INVALID_SOCKET) {
+                    printf("%s: 127.0.0.2 cannot be bound here; skipped\n",
+                           sc->name);
+                    goto done;
+                }
+            }
+            break;
         case S_RESTART_DELAY:
             expect("client", ctx != NULL, 1);
             pcp_set_restart_delay(ctx, (uint32_t)s->a);
@@ -562,16 +692,39 @@ static void run_scenario(const scenario_t *sc, uint8_t version) {
         case S_EXPECT_SUGGESTED:
             expect("suggested port", gw.last_suggested, s->a);
             break;
+        case S_EXPECT_EXT_ADDR: {
+            uint32_t ip;
+
+            info = scripted_flow_info(flow_at(flows, s->slot));
+            // an IPv4 address is IPv4-mapped, in the last 4 octets
+            memcpy(&ip, &info.ext_ip.s6_addr[12], sizeof(ip));
+            expect("external address", (long)ntohl(ip), s->a);
+            break;
+        }
         case S_END:
             break;
         }
     }
-    // a version-2 client must have asked in PCP first, and fallen back
-    expect("PCP requests", gw.pcp_requests > 0, version == 2);
+    // a version-2 client must have asked in PCP first, and fallen back,
+    // unless no gateway listened
+    if (gw.sock != PCP_INVALID_SOCKET) {
+        expect("PCP requests", gw.pcp_requests > 0, version == 2);
+    }
+    if (sc->known_bug) {
+        printf("%s, version %u: passes; remove its known bug mark\n", sc->name,
+               version);
+        exit(1);
+    }
+done:
     if (ctx) {
         pcp_terminate(ctx, 0);
     }
-    CLOSE(gw.sock);
+    if (gw.other != PCP_INVALID_SOCKET) {
+        CLOSE(gw.other);
+    }
+    if (gw.sock != PCP_INVALID_SOCKET) {
+        CLOSE(gw.sock);
+    }
 }
 #endif
 
