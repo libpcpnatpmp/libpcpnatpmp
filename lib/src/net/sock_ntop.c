@@ -124,7 +124,7 @@ static int resolve_free(char *host_name, const char *port,
 
     rv = getaddrinfo(host_name, port, &hints, &servinfo);
     if (rv != 0) {
-        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(rv));
+        PCP_LOG(PCP_LOGLVL_ERR, "getaddrinfo: %s", gai_strerror(rv));
         free(host_name);
         return -2;
     }
