@@ -42,7 +42,8 @@ set (TEST_FLOW_NOTIFY_SOURCES
 )
 add_executable (test_flow_notify ${TEST_FLOW_NOTIFY_SOURCES})
 add_executable (test_event_handler test_event_handler.c)
-add_executable (test_epoch_check test_epoch_check.c)
+add_executable (test_epoch_check test_epoch_check.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 add_executable (test_gateway test_gateway.c)
 set (TEST_LIFETIME_RENEWAL_SOURCES
     test_lifetime_renewal.c
@@ -61,6 +62,8 @@ add_executable (test_prefer_failure_response test_prefer_failure_response.c
 add_executable (test_third_party_response test_third_party_response.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 add_executable (test_natpmp_retransmit test_natpmp_retransmit.c
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
+add_executable (test_natpmp_unsupported test_natpmp_unsupported.c
     ${TEST_SCRIPTED_SERVER_HELPER_SOURCES})
 set (TEST_PCP_CLI_NONCE_SRC
     test_pcp_cli_nonce.c
@@ -113,6 +116,7 @@ add_executable (test_error_lifetime ${TEST_ERROR_LIFETIME_SOURCES})
 set (TEST_LIFETIME_CAP_SOURCES
     test_lifetime_cap.c
     ${TEST_PCP_SERVER_HELPER_SOURCES}
+    ${TEST_SCRIPTED_SERVER_HELPER_SOURCES}
 )
 add_executable (test_lifetime_cap ${TEST_LIFETIME_CAP_SOURCES})
 set (TEST_SHORT_ERROR_WAIT_SOURCES
@@ -144,6 +148,7 @@ target_link_libraries (test_result_codes pcpnatpmp)
 target_link_libraries (test_prefer_failure_response pcpnatpmp)
 target_link_libraries (test_third_party_response pcpnatpmp)
 target_link_libraries (test_natpmp_retransmit pcpnatpmp)
+target_link_libraries (test_natpmp_unsupported pcpnatpmp)
 target_link_libraries (test_pcp_cli_client pcpnatpmp)
 target_link_libraries (test_pcp_cli_nonce pcpnatpmp)
 target_link_libraries (test_pcp_client_db pcpnatpmp)
@@ -191,6 +196,7 @@ register_pcp_test (test_pcp_server)
 register_pcp_test (test_response_validation)
 register_pcp_test (test_result_codes)
 register_pcp_test (test_prefer_failure_response)
+register_pcp_test (test_natpmp_unsupported)
 register_pcp_test (test_ping_gws)
 register_pcp_test (test_server_reping)
 register_pcp_test (test_error_lifetime)

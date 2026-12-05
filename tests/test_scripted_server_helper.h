@@ -41,12 +41,26 @@ pcp_ctx_t *scripted_client(uint8_t version, int port);
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
                          size_t req_len, struct sockaddr_storage *from);
 
+// Runs the client once, then waits up to 10 ms for a datagram on `server`.
+// Returns 1 when one is waiting.
+int scripted_server_wait(pcp_ctx_t *ctx, PCP_SOCKET server);
+
 // Runs the client for `ms` milliseconds by the clock, as select() may sleep
 // longer than asked. Returns the length of the first datagram the server
 // socket receives in that time, at least a PCP MAP request, or 0.
 int scripted_server_pump(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
                          uint8_t *buf, size_t buf_len,
                          struct sockaddr_storage *from);
+
+// Answers the datagram `req` of `len` octets, from `from`, on `server`.
+typedef int (*scripted_answer_fn)(PCP_SOCKET server, const uint8_t *req,
+                                  int len, const struct sockaddr_storage *from);
+
+// Runs the client for about `ms` milliseconds, and passes each datagram of
+// at least 2 octets the server socket receives to `answer`. Returns the sum
+// of what `answer` returned.
+int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
+                        scripted_answer_fn answer);
 
 // the PCP header (RFC 6887 section 7.2)
 #define SCRIPTED_HEADER_LEN 24

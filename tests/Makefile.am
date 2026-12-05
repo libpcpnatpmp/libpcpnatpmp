@@ -22,6 +22,7 @@ check_PROGRAMS = test_server_restart \
                  test_prefer_failure_response \
                  test_third_party_response \
                  test_natpmp_retransmit \
+                 test_natpmp_unsupported \
                  test_pcp_cli_nonce \
                  test_sock_ntop \
                  test_pcp_logger \
@@ -89,7 +90,7 @@ test_event_handler_SOURCES = test_event_handler.c
 test_event_handler_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_event_handler_LDFLAGS = -static
 
-test_epoch_check_SOURCES = test_epoch_check.c
+test_epoch_check_SOURCES = test_epoch_check.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_epoch_check_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_epoch_check_LDFLAGS = -static
 
@@ -128,6 +129,10 @@ test_natpmp_retransmit_SOURCES = test_natpmp_retransmit.c $(TEST_SCRIPTED_SERVER
 test_natpmp_retransmit_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_natpmp_retransmit_LDFLAGS = -static
 
+test_natpmp_unsupported_SOURCES = test_natpmp_unsupported.c $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
+test_natpmp_unsupported_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_natpmp_unsupported_LDFLAGS = -static
+
 test_pcp_cli_client_SOURCES = test_pcp_cli_client.c $(TEST_PROCESS_HELPER_SOURCES) $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_pcp_cli_client_CPPFLAGS = $(AM_CPPFLAGS) -DPCP_CLI_CLIENT_EXE=\"$(abs_top_builddir)/cli-client/pcpnatpmpc$(EXEEXT)\" -DPCP_TEST_SERVER_EXE=\"$(abs_top_builddir)/test-server/pcp-server$(EXEEXT)\"
 test_pcp_cli_client_DEPENDENCIES = $(top_builddir)/cli-client/pcpnatpmpc$(EXEEXT)
@@ -161,7 +166,7 @@ test_error_lifetime_SOURCES = test_error_lifetime.c $(TEST_PCP_SERVER_HELPER_SOU
 test_error_lifetime_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_error_lifetime_LDFLAGS = -static
 
-test_lifetime_cap_SOURCES = test_lifetime_cap.c $(TEST_PCP_SERVER_HELPER_SOURCES)
+test_lifetime_cap_SOURCES = test_lifetime_cap.c $(TEST_PCP_SERVER_HELPER_SOURCES) $(TEST_SCRIPTED_SERVER_HELPER_SOURCES)
 test_lifetime_cap_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_lifetime_cap_LDFLAGS = -static
 

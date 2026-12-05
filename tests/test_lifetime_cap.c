@@ -38,6 +38,7 @@
 #include "pcp_client_db.h"
 #include "pcp_socket.h"
 #include "test_macro.h"
+#include "test_scripted_server_helper.h"
 #include "unp.h"
 
 #define DAY 86400
@@ -141,13 +142,7 @@ static void check_error_wait(uint32_t lifetime, uint32_t expected) {
                         IPPROTO_TCP, 3600, NULL);
     TEST(flow != NULL);
     for (ms = 0; ms < 1000 && got < HEADER_LEN + MAP_LEN; ms += 10) {
-        struct timeval tout = {0, 10000};
-        fd_set fds;
-
-        pcp_pulse(ctx, NULL);
-        FD_ZERO(&fds);
-        FD_SET(server, &fds);
-        if (select((int)server + 1, &fds, NULL, NULL, &tout) > 0) {
+        if (scripted_server_wait(ctx, server)) {
             got = (int)recvfrom(server, (char *)req, sizeof(req), 0,
                                 (struct sockaddr *)&client, &client_len);
         }
