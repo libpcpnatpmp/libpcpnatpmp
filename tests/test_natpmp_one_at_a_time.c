@@ -33,6 +33,63 @@
 #define FLOWS 3
 #define ANSWER_AFTER_MS 200
 
+// A PCP server is not a NAT-PMP gateway: requests to it are not held back.
+// It answers the first MAP, which is also the client's ping, and no other;
+// the other mappings' requests must all go out at once.
+static void pcp_not_serialized(void) {
+    char addr[32];
+    uint8_t req[1100];
+    struct sockaddr_storage client;
+    int port;
+    PCP_SOCKET server = scripted_server_open(&port);
+    pcp_ctx_t *ctx = scripted_client(2, port);
+    int i, ms, answered = 0, seen[FLOWS] = {0}, ports = 0;
+
+    for (i = 0; i < FLOWS; i++) {
+        TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%d", 1234 + i) <
+             (int)sizeof(addr));
+        TEST(pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL, IPPROTO_TCP, 3600,
+                          NULL) != NULL);
+    }
+    for (ms = 0; ms < 500; ms += 10) {
+        if (scripted_server_wait(ctx, server)) {
+            socklen_t len = sizeof(client);
+            int got = (int)recvfrom(server, (char *)req, sizeof(req), 0,
+                                    (struct sockaddr *)&client, &len);
+            uint16_t port;
+
+            if (got < 60 || req[0] != 2 || req[1] != 1) {
+                continue;
+            }
+            memcpy(&port, req + 24 + 16, 2);
+            i = ntohs(port) - 1234;
+            if (i >= 0 && i < FLOWS) {
+                seen[i] = 1;
+            }
+            if (!answered) {
+                uint8_t resp[SCRIPTED_HEADER_LEN + SCRIPTED_MAX_BODY_LEN];
+                uint32_t lifetime;
+                size_t resp_len;
+
+                memcpy(&lifetime, req + 4, 4);
+                resp_len =
+                    scripted_response(resp, req, 0, ntohl(lifetime), 1000);
+                scripted_server_send(server, resp, resp_len, &client);
+                answered = 1;
+            }
+        }
+    }
+    for (i = 0; i < FLOWS; i++) {
+        ports += seen[i];
+    }
+    if (ports != FLOWS) {
+        printf("%d of %d PCP mappings asked for\n", ports, FLOWS);
+        TEST(0);
+    }
+    pcp_terminate(ctx, 0);
+    CLOSE(server);
+}
+
 int main(void) {
     char addr[32];
     uint8_t req[1100], pending[16];
@@ -106,6 +163,8 @@ int main(void) {
 
     pcp_terminate(ctx, 0);
     CLOSE(server);
+
+    pcp_not_serialized();
     PD_SOCKET_CLEANUP();
     return 0;
 }
