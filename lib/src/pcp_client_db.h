@@ -253,6 +253,11 @@ struct pcp_server {
     void *app_data;
 };
 
+// What log lines call server `s`: version 0 is NAT-PMP (RFC 6886).
+static inline const char *pcp_server_kind(const pcp_server_t *s) {
+    return s->pcp_version == 0 ? "NAT-PMP gateway" : "PCP server";
+}
+
 typedef int (*pcp_db_flow_iterate)(pcp_flow_t *f, void *data);
 
 typedef int (*pcp_db_server_iterate)(pcp_server_t *f, void *data);

@@ -584,8 +584,8 @@ static int give_up_resending(pcp_flow_t *f, pcp_server_t *s) {
     PCP_LOG(PCP_LOGLVL_WARN,
             "%s %s did not answer %u requests in %lld ms; "
             "giving up.",
-            s->pcp_version == 0 ? "NAT-PMP gateway" : "PCP server",
-            s->pcp_server_paddr, f->retry_count, (long long)ms);
+            pcp_server_kind(s), s->pcp_server_paddr, f->retry_count,
+            (long long)ms);
     return 1;
 }
 
@@ -1568,8 +1568,8 @@ static pcp_server_state_e handle_server_set_not_working(pcp_server_t *s) {
     PCP_LOG(PCP_LOGLVL_WARN,
             "%s %s failed to respond. "
             "Disabling sending of messages to it for %d minutes.",
-            s->pcp_version == 0 ? "NAT-PMP gateway" : "PCP server",
-            s->pcp_server_paddr, PCP_SERVER_DISCOVERY_RETRY_DELAY / 60);
+            pcp_server_kind(s), s->pcp_server_paddr,
+            PCP_SERVER_DISCOVERY_RETRY_DELAY / 60);
 
     pcp_db_foreach_flow(s->ctx, flow_send_event_iter, &d);
     // a server found working again plans its own
