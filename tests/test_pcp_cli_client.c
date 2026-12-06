@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef WIN32
 #include <winsock2.h>
 
@@ -489,6 +490,200 @@ static void test_map_options(void) {
     }
 }
 
+static int count_rows(const char *out, const char *state) {
+    const char *row;
+    int rows = 0;
+
+    for (row = strstr(out, state); row != NULL; row = strstr(row + 1, state)) {
+        rows++;
+    }
+    return rows;
+}
+
+static void test_multi_map(void) {
+    test_pcp_server_config_t config;
+    cli_run_result_t result;
+    char server_arg[32];
+    char port[8];
+    // no server listens on this port
+    char idle_arg[32];
+    char idle_port[8];
+
+    test_pcp_server_config_init(&config);
+    build_server_arg(idle_arg, sizeof(idle_arg), "127.0.0.1",
+                     free_port(idle_port, sizeof(idle_port), "127.0.0.1"));
+
+    {
+        // two -i: one MAP and one table row each
+        config.server_port = free_port(port, sizeof(port), "0.0.0.0");
+        config.server_info.end_after_recv = 2;
+        build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                         config.server_port);
+        char *argv[] = {"pcpnatpmpc", "-d",
+                        "-s",         server_arg,
+                        "-i",         "127.0.0.1:1234",
+                        "-i",         "127.0.0.1:1235"};
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, &config, 1);
+        expect_exit_code(&result, 0);
+        TEST(count_rows(result.stdout_data, " succ ") == 2);
+        TEST(contains_string(result.stdout_data, "1234"));
+        TEST(contains_string(result.stdout_data, "1235"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        // a range of three ports: three MAPs and three rows
+        config.server_port = free_port(port, sizeof(port), "0.0.0.0");
+        config.server_info.end_after_recv = 3;
+        build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                         config.server_port);
+        char *argv[] = {"pcpnatpmpc", "-d", "-s",
+                        server_arg,   "-i", "127.0.0.1:27015-27017"};
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, &config, 1);
+        expect_exit_code(&result, 0);
+        TEST(count_rows(result.stdout_data, " succ ") == 3);
+        TEST(contains_string(result.stdout_data, "27016"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        // refused before sending; each row is the arguments after -s
+        static const struct {
+            const char *args[7];
+            const char *message;
+        } refused[] = {
+            {{"-i", "127.0.0.1:30-20"}, "Invalid port range"},
+            {{"-i", "127.0.0.1:0-3"}, "Invalid port range"},
+            {{"-i", ":1", "-i", ":2", "-p", "8.8.8.8:9"},
+             "PEER (-p) takes one internal address"},
+            {{"-i", ":1", "-i", ":2", "-e", ":5"},
+             "external address (-e) takes one internal"},
+            // main() checks only the first -i itself
+            {{"-i", ":1", "-i", "[::0bad:ip6]:2"},
+             "invalid internal address '[::0bad:ip6]:2'"},
+            // the same address and port twice, here inside a range
+            {{"-i", ":4-6", "-i", ":5"}, "is given twice"},
+            // an IPv4 address and its IPv4-mapped form give one flow key
+            {{"-i", "127.0.0.1:5", "-i", "[::ffff:127.0.0.1]:5"},
+             "is given twice"},
+            // the library gives a wildcard the source address it uses
+            {{"-i", ":5", "-i", "127.0.0.1:5"}, "overlap"},
+            {{"-i", "127.0.0.1:5", "-i", "[::]:5"}, "overlap"},
+            // an IPv6 address needs brackets before a port range; it was
+            // refused before ranges existed, and still is
+            {{"-i", "2001:db8::1:100-102"}, "invalid internal address"},
+            // exactly 64 mappings pass the count check and reach the -e
+            // check; 65 do not
+            {{"-i", "127.0.0.1:20001-20064", "-e", ":5"},
+             "external address (-e) takes one internal"},
+            {{"-i", "127.0.0.1:20001-20065", "-e", ":5"},
+             "has 65 ports; 64 of at most 64 mappings"},
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+            char *argv[4 + 7] = {"pcpnatpmpc", "-d", "-s", idle_arg};
+            int argc = 4;
+
+            while (refused[i].args[argc - 4] != NULL) {
+                argv[argc] = (char *)refused[i].args[argc - 4];
+                argc++;
+            }
+            result = run_cli(argc, argv);
+            expect_exit_code(&result, 1);
+            TEST(contains_string(result.stderr_data, refused[i].message));
+            free_cli_run_result(&result);
+        }
+    }
+
+    {
+        // 65 -i: one more than a run takes
+        char *argv[4 + 2 * 65];
+        int argc = 0;
+        int i;
+
+        argv[argc++] = "pcpnatpmpc";
+        argv[argc++] = "-d";
+        argv[argc++] = "-s";
+        argv[argc++] = idle_arg;
+        for (i = 0; i < 65; i++) {
+            argv[argc++] = "-i";
+            argv[argc++] = ":1";
+        }
+        result = run_cli(argc, argv);
+        expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data,
+                             "At most 64 internal addresses"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        // a '-' in an IPv6 zone is not a port range
+        char *argv[] = {"pcpnatpmpc", "-d", "-s",
+                        idle_arg,     "-i", "fe80::1%no-such-if"};
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        expect_exit_code(&result, 1);
+        TEST(!contains_string(result.stderr_data, "port range"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        // three flows to a server that never answers time out together
+        // within one -T 1, not one after another (about 3 s)
+        char *argv[] = {"pcpnatpmpc", "-d", "-s", idle_arg,
+                        "-T",         "1",  "-i", "127.0.0.1:20001-20003"};
+        time_t start = time(NULL);
+        time_t end;
+
+        TEST(start != (time_t)-1);
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        end = time(NULL);
+        TEST(end != (time_t)-1);
+        expect_exit_code(&result, 2);
+        TEST(end - start <= 2);
+        free_cli_run_result(&result);
+    }
+
+    {
+        // the server answers one of two flows, so the other times out: a
+        // timeout (2) outranks success (0), and a failure (4) outranks a
+        // timeout, with the refusal's reason
+        static const struct {
+            uint8_t result_code;
+            int exit_code;
+            const char *answered_row;
+            const char *reason;
+        } mixed[] = {
+            {0, 2, " succ ", NULL},
+            {3, 4, " fail ", "The server answered with result code 3."},
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(mixed) / sizeof(mixed[0]); i++) {
+            config.server_port = free_port(port, sizeof(port), "0.0.0.0");
+            config.server_info.end_after_recv = 1;
+            config.server_info.default_result_code = mixed[i].result_code;
+            build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                             config.server_port);
+            char *argv[] = {"pcpnatpmpc", "-d",
+                            "-s",         server_arg,
+                            "-T",         "1",
+                            "-i",         "127.0.0.1:1234",
+                            "-i",         "127.0.0.1:1235"};
+            result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                          argv, &config, 1);
+            expect_exit_code(&result, mixed[i].exit_code);
+            TEST(count_rows(result.stdout_data, mixed[i].answered_row) == 1);
+            TEST(count_rows(result.stdout_data, " proc ") == 1);
+            TEST(mixed[i].reason == NULL ||
+                 contains_string(result.stdout_data, mixed[i].reason));
+            free_cli_run_result(&result);
+        }
+    }
+}
+
 int main(void) {
     PD_SOCKET_STARTUP();
     pcp_log_level = 5;
@@ -502,6 +697,7 @@ int main(void) {
     test_version_after_server();
     test_natpmp_ipv6_server();
     test_map_options();
+    test_multi_map();
 
     PD_SOCKET_CLEANUP();
     return 0;

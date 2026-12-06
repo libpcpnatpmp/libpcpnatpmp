@@ -18,6 +18,8 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcpnatpmpc -v` with no `-s` applies to the gateways auto-discovery finds.
 - `pcpnatpmpc -v 0` with an IPv6 `-s` server exits with an error: NAT-PMP needs an IPv4 server.
 - `pcpnatpmpc` says why a flow failed: the result code the server refused it with, or that there was none because the server did not answer or the request could not be sent.
+- `pcpnatpmpc` sends one mapping per `-i` when `-i` is given several times, up to 64 per run, and exits with the worst of their results.
+- `pcpnatpmpc -i address:first-last` maps every port in the range, such as `-i :27015-27030`.
 
 ### Fixed
 

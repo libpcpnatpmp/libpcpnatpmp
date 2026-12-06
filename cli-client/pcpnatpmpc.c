@@ -32,6 +32,7 @@
 
 #include "getopt.h"
 #include "pcp_cli_nonce.h"
+#include "pcp_socket.h"
 #include "pcpnatpmp.h"
 #include <ctype.h>
 #include <errno.h>
@@ -42,6 +43,7 @@
 
 #ifdef WIN32
 
+#include "pcp_gettimeofday.h"
 #include "pcp_utils.h"
 #include "pcp_win_defines.h"
 #include "unp.h"
@@ -243,7 +245,11 @@ typedef pcp_deviceid_option_t pcp_app_deviceid_t;
                       OPTION(SHORT(E), sadscp_del, "delay-tolerance", REQARG,  \
                              TABS1 "Delay tolerance (default 3).")             \
                           OPTION(SHORT(A), sadscp_app, "app-name", REQARG,     \
-                                 TABS1 "Application name.") HELP_MSG(""))
+                                 TABS1 "Application name.") HELP_MSG(""))      \
+    HELP_MSG("Several mappings:")                                              \
+    HELP_MSG(" Repeat -i to send one MAP per internal address, up to 64.")     \
+    HELP_MSG(" -i address:first-last sends one MAP per port in the range.")    \
+    HELP_MSG(" The exit status is then the highest of the flows' statuses.")
 
 #define STRUCT_OPTION(a, b, c, d, e) {c, d, 0, 0},
 #define ARG_IGNORE(a)
@@ -372,15 +378,15 @@ static int check_flow_info(pcp_flow_t *f) {
     return ret_val;
 }
 
-static void print_ext_addr(pcp_flow_t *f) {
+// Most MAP flows one run sends
+#define MAX_INTERNAL 64
+
+static void print_ext_addr_rows(pcp_flow_t *f) {
     size_t cnt = 0;
     pcp_flow_info_t *info_buf = NULL;
     pcp_flow_info_t *ret = pcp_flow_get_info(f, &cnt);
     info_buf = ret;
 
-    printf("%-20s %-4s %-20s %5s   %-20s %5s   %-20s %5s %3s %5s %s\n",
-           "PCP Server IP", "Prot", "Int. IP", "port", "Dst. IP", "port",
-           "Ext. IP", "port", "Res", "State", "Ends");
     for (; cnt > 0; cnt--, ret++) {
         char ntop_buffs[4][INET6_ADDRSTRLEN];
         char timebuf[32];
@@ -407,6 +413,18 @@ static void print_ext_addr(pcp_flow_t *f) {
     }
     if (info_buf) {
         free(info_buf);
+    }
+}
+
+// Prints one table with a row per server of every flow.
+static void print_ext_addr(pcp_flow_t *const *flows, size_t flow_count) {
+    size_t i;
+
+    printf("%-20s %-4s %-20s %5s   %-20s %5s   %-20s %5s %3s %5s %s\n",
+           "PCP Server IP", "Prot", "Int. IP", "port", "Dst. IP", "port",
+           "Ext. IP", "port", "Res", "State", "Ends");
+    for (i = 0; i < flow_count; i++) {
+        print_ext_addr_rows(flows[i]);
     }
 }
 
@@ -480,6 +498,13 @@ struct pcp_params {
     pcp_ctx_t *ctx;
 
     struct pcp_server_list *pcp_servers;
+
+    // several mappings: every -i, and the flows made from them
+    char *int_addrs[MAX_INTERNAL];
+    struct sockaddr_storage int_sas[MAX_INTERNAL];
+    size_t int_addr_count;
+    pcp_flow_t *flows[MAX_INTERNAL];
+    size_t flow_count;
 };
 
 static void parse_params(struct pcp_params *p, int argc, char *argv[]);
@@ -517,6 +542,241 @@ static inline unsigned long mix(unsigned long a, unsigned long b,
     return c;
 }
 
+// Creates the MAP or PEER flow from src to dst and sets the options given
+// on the command line. Exits on error.
+static pcp_flow_t *create_flow(struct pcp_params *p, struct sockaddr *src,
+                               struct sockaddr *dst, struct sockaddr *ext,
+                               struct sockaddr *filter_ip,
+                               struct sockaddr *thirdparty_ip) {
+    pcp_flow_t *flow;
+
+    flow = pcp_new_flow(p->ctx, src, dst, ext, p->opt_protocol, p->opt_lifetime,
+                        p->ctx);
+
+    if (flow == NULL) {
+        (void)fprintf(stderr, "%s:%d Could not create flow \n", __FUNCTION__,
+                      __LINE__);
+        exit(1);
+    }
+    if (p->has_nonce) {
+        if (pcp_flow_set_nonce(flow, p->nonce_words_be) != 0) {
+            (void)fprintf(stderr, "%s:%d Could not set flow nonce\n",
+                          __FUNCTION__, __LINE__);
+            exit(1);
+        }
+    }
+
+#ifdef PCP_FLOW_PRIORITY
+    if (p->opt_flowp) {
+        pcp_flow_set_flowp(flow, p->opt_dscp_up, p->opt_dscp_down);
+    }
+#endif
+
+#ifdef PCP_EXPERIMENTAL
+    if (p->is_md) {
+        pcp_flow_add_md(flow, p->opt_mdid, p->opt_md_val, p->opt_md_val_len);
+    }
+
+    if (p->app_deviceid.deviceid[0] != '\0') {
+        pcp_flow_set_deviceid(flow, &p->app_deviceid);
+    }
+
+    if (p->app_location.location[0] != '\0') {
+        pcp_flow_set_location(flow, &p->app_location);
+    }
+
+    if (p->app_userid.userid[0] != '\0') {
+        pcp_flow_set_userid(flow, &p->app_userid);
+    }
+#endif
+
+    if (p->opt_filter && pcp_flow_set_filter_opt(
+                             flow, filter_ip, (uint8_t)p->opt_filter_prefix) !=
+                             PCP_ERR_SUCCESS) {
+        (void)fprintf(stderr, "Invalid prefix length for Filter option!\n");
+        exit(1);
+    }
+
+    if (p->opt_pfailure &&
+        pcp_flow_set_prefer_failure_opt(flow) != PCP_ERR_SUCCESS) {
+        (void)fprintf(stderr, "Prefer failure option needs a suggested "
+                              "external port!\n");
+        exit(1);
+    }
+
+    if (p->opt_thirdparty_addr &&
+        pcp_flow_set_3rd_party_opt(flow, thirdparty_ip) != PCP_ERR_SUCCESS) {
+        (void)fprintf(stderr, "Third party address must be another host's!\n");
+        exit(1);
+    }
+    return flow;
+}
+
+// Says whether two -i could get one flow key: 1 when they are the same in
+// the key's form, where an IPv4 address is IPv4-mapped; 2 when one is a
+// wildcard on the other's port, since the library gives a wildcard the
+// source address it uses for each server.
+static int internal_addrs_clash(struct sockaddr_storage *a,
+                                struct sockaddr_storage *b) {
+    struct in6_addr a6, b6;
+    uint16_t a_port, b_port;
+    uint32_t a_scope, b_scope;
+
+    pcp_fill_in6_addr(&a6, &a_port, &a_scope, (struct sockaddr *)a);
+    pcp_fill_in6_addr(&b6, &b_port, &b_scope, (struct sockaddr *)b);
+    if (a_port != b_port) {
+        return 0;
+    }
+    if ((a_scope == b_scope) && (memcmp(&a6, &b6, sizeof(a6)) == 0)) {
+        return 1;
+    }
+    return (IPV6_IS_ADDR_ANY(&a6) || IPV6_IS_ADDR_ANY(&b6)) ? 2 : 0;
+}
+
+// Parses every -i into p->int_sas. Two -i with one flow key would make two
+// flows of which only one could get the server's answer.
+static void check_internal_addrs(struct pcp_params *p) {
+    size_t i, j;
+
+    if (p->int_addr_count < 2) {
+        return;
+    }
+    if (p->peer_addr) {
+        (void)fprintf(stderr, "PEER (-p) takes one internal address (-i).\n");
+        exit(1);
+    }
+    if (p->ext_addr) {
+        (void)fprintf(stderr, "A suggested external address (-e) takes one "
+                              "internal address (-i).\n");
+        exit(1);
+    }
+    for (i = 0; i < p->int_addr_count; i++) {
+        memset(&p->int_sas[i], 0, sizeof(p->int_sas[i]));
+        if (0 !=
+            sock_pton(p->int_addrs[i], (struct sockaddr *)&p->int_sas[i])) {
+            (void)fprintf(stderr, "Entered invalid internal address '%s'!\n",
+                          p->int_addrs[i]);
+            exit(1);
+        }
+        for (j = 0; j < i; j++) {
+            switch (internal_addrs_clash(&p->int_sas[i], &p->int_sas[j])) {
+            case 1:
+                (void)fprintf(stderr,
+                              "Internal address '%s' is given twice (also as "
+                              "'%s').\n",
+                              p->int_addrs[i], p->int_addrs[j]);
+                exit(1);
+            case 2:
+                (void)fprintf(stderr,
+                              "Internal addresses '%s' and '%s' overlap: a "
+                              "wildcard address covers every local address "
+                              "on its port.\n",
+                              p->int_addrs[j], p->int_addrs[i]);
+                exit(1);
+            default:
+                break;
+            }
+        }
+    }
+}
+
+// Loads the -i for the next flow into source_ip. Returns 0 when every -i
+// has its flow.
+static int next_internal_addr(struct pcp_params *p,
+                              struct sockaddr_storage *source_ip) {
+    if (p->flow_count >= p->int_addr_count) {
+        return 0;
+    }
+    *source_ip = p->int_sas[p->flow_count];
+    return 1;
+}
+
+// Exit status of a flow whose wait ended in state: 0 succeeded, 2 timed out,
+// 3 short lifetime error, 4 failed.
+static int flow_exit_status(pcp_flow_t *f, pcp_fstate_e state) {
+    size_t cnt = 0;
+    pcp_flow_info_t *info;
+    int status = 2;
+    size_t i;
+
+    switch (state) {
+    case pcp_state_processing:
+        return 2;
+    case pcp_state_succeeded:
+        return 0;
+    case pcp_state_short_lifetime_error:
+        return 3;
+    case pcp_state_failed:
+        return 4;
+    default:
+        break;
+    }
+    // a partial result: the first server that has finished decides
+    info = pcp_flow_get_info(f, &cnt);
+    for (i = 0; (info != NULL) && (i < cnt); i++) {
+        if (info[i].result == pcp_state_succeeded) {
+            status = 0;
+        } else if (info[i].result == pcp_state_short_lifetime_error) {
+            status = 3;
+        } else if (info[i].result == pcp_state_failed) {
+            status = 4;
+        } else {
+            continue;
+        }
+        break;
+    }
+    free(info);
+    return status;
+}
+
+static long long now_ms(void) {
+    struct timeval tv;
+
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+}
+
+// Waits for all of p->flows within one -T budget and returns the state that
+// stands for the flows together: the state of the flow with the highest exit
+// status, so any failure outranks a timeout and a timeout outranks success.
+// The flows share one context, so waiting on one also processes the others'
+// responses.
+static pcp_fstate_e wait_for_flows(struct pcp_params *p) {
+    long long deadline = now_ms() + p->timeout;
+    int worst = 0;
+    size_t i;
+
+    for (i = 0; i < p->flow_count; i++) {
+        long long remaining = deadline - now_ms();
+        pcp_fstate_e state;
+        int status;
+
+        // pcp_wait() returns only when one more server has finished, so a
+        // partial result is already the answer -f asks for
+        pcp_eval_flow_state(p->flows[i], &state);
+        if ((state == pcp_state_processing) ||
+            ((state == pcp_state_partial_result) && !p->fast_return)) {
+            state = pcp_wait(p->flows[i], remaining > 0 ? (int)remaining : 0,
+                             p->fast_return);
+        }
+        status = flow_exit_status(p->flows[i], state);
+        if (status > worst) {
+            worst = status;
+        }
+    }
+
+    switch (worst) {
+    case 0:
+        return pcp_state_succeeded;
+    case 2:
+        return pcp_state_processing;
+    case 3:
+        return pcp_state_short_lifetime_error;
+    default:
+        return pcp_state_failed;
+    }
+}
+
 int main(int argc, char *argv[]) {
     struct pcp_params p;
     struct sockaddr_storage destination_ip;
@@ -550,6 +810,7 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Entered invalid internal address!\n");
         exit(1);
     }
+    check_internal_addrs(&p);
 
     if ((p.peer_addr) &&
         (0 != sock_pton(p.peer_addr, (struct sockaddr *)&destination_ip))) {
@@ -612,69 +873,14 @@ int main(int argc, char *argv[]) {
     }
 
     if (p.has_mappeer_data) {
-        flow = pcp_new_flow(p.ctx, (struct sockaddr *)&source_ip,
-                            (struct sockaddr *)&destination_ip,
-                            p.ext_addr ? (struct sockaddr *)&ext_ip : NULL,
-                            p.opt_protocol, p.opt_lifetime, p.ctx);
-
-        if (flow == NULL) {
-            fprintf(stderr, "%s:%d Could not create flow \n", __FUNCTION__,
-                    __LINE__);
-            exit(1);
-        }
-        if (p.has_nonce) {
-            if (pcp_flow_set_nonce(flow, p.nonce_words_be) != 0) {
-                fprintf(stderr, "%s:%d Could not set flow nonce\n",
-                        __FUNCTION__, __LINE__);
-                exit(1);
-            }
-        }
-
-#ifdef PCP_FLOW_PRIORITY
-        if (p.opt_flowp) {
-            pcp_flow_set_flowp(flow, p.opt_dscp_up, p.opt_dscp_down);
-        }
-#endif
-
-#ifdef PCP_EXPERIMENTAL
-        if (p.is_md) {
-            pcp_flow_add_md(flow, p.opt_mdid, p.opt_md_val, p.opt_md_val_len);
-        }
-
-        if (p.app_deviceid.deviceid[0] != '\0') {
-            pcp_flow_set_deviceid(flow, &p.app_deviceid);
-        }
-
-        if (p.app_location.location[0] != '\0') {
-            pcp_flow_set_location(flow, &p.app_location);
-        }
-
-        if (p.app_userid.userid[0] != '\0') {
-            pcp_flow_set_userid(flow, &p.app_userid);
-        }
-#endif
-
-        if (p.opt_filter &&
-            pcp_flow_set_filter_opt(flow, (struct sockaddr *)&filter_ip,
-                                    (uint8_t)p.opt_filter_prefix) !=
-                PCP_ERR_SUCCESS) {
-            fprintf(stderr, "Invalid prefix length for Filter option!\n");
-            exit(1);
-        }
-
-        if (p.opt_pfailure &&
-            pcp_flow_set_prefer_failure_opt(flow) != PCP_ERR_SUCCESS) {
-            fprintf(stderr, "Prefer failure option needs a suggested "
-                            "external port!\n");
-            exit(1);
-        }
-
-        if (p.opt_thirdparty_addr &&
-            pcp_flow_set_3rd_party_opt(
-                flow, (struct sockaddr *)&thirdparty_ip) != PCP_ERR_SUCCESS) {
-            fprintf(stderr, "Third party address must be another host's!\n");
-            exit(1);
-        }
+        do { // once per -i
+            flow = create_flow(&p, (struct sockaddr *)&source_ip,
+                               (struct sockaddr *)&destination_ip,
+                               p.ext_addr ? (struct sockaddr *)&ext_ip : NULL,
+                               (struct sockaddr *)&filter_ip,
+                               (struct sockaddr *)&thirdparty_ip);
+            p.flows[p.flow_count++] = flow;
+        } while (next_internal_addr(&p, &source_ip));
 
 #ifdef PCP_SADSCP
     } else if (p.has_sadscp_data) {
@@ -682,7 +888,8 @@ int main(int argc, char *argv[]) {
                               p.jitter_tolerance, p.app_name);
 #endif
     }
-    switch (pcp_wait(flow, p.timeout, p.fast_return)) {
+    switch ((p.flow_count > 1) ? wait_for_flows(&p)
+                               : pcp_wait(flow, p.timeout, p.fast_return)) {
     case pcp_state_processing:
         printf("\nFlow signaling timed out.\n");
         ret_val = 2;
@@ -697,7 +904,20 @@ int main(int argc, char *argv[]) {
         break;
     case pcp_state_failed:
         printf("\nFlow signaling failed.\n");
-        print_failure_reason(flow);
+        if (p.flow_count > 1) {
+            size_t i;
+
+            for (i = 0; i < p.flow_count; i++) {
+                pcp_fstate_e state;
+
+                pcp_eval_flow_state(p.flows[i], &state);
+                if (flow_exit_status(p.flows[i], state) == 4) {
+                    print_failure_reason(p.flows[i]);
+                }
+            }
+        } else {
+            print_failure_reason(flow);
+        }
         ret_val = 4;
         break;
     default:
@@ -706,7 +926,7 @@ int main(int argc, char *argv[]) {
     }
 
     if (p.has_mappeer_data) {
-        print_ext_addr(flow);
+        print_ext_addr(p.flows, p.flow_count);
     }
     if (p.has_sadscp_data) {
         print_get_dscp(flow);
@@ -755,8 +975,97 @@ static inline void parse_opt_timeout(struct pcp_params *p) {
     p->timeout = atoi(optarg) * 1000;
 }
 
+// Longest address an -i port range may have before its ":port"
+#define MAX_RANGE_ADDR 256
+
+static int parse_port(const char *begin, const char *end, unsigned *port) {
+    unsigned value = 0;
+
+    if (begin == end) {
+        return -1;
+    }
+    for (; begin < end; begin++) {
+        if ((*begin < '0') || (*begin > '9')) {
+            return -1;
+        }
+        value = value * 10 + (unsigned)(*begin - '0');
+        if (value > 65535) {
+            return -1;
+        }
+    }
+    *port = value;
+    return 0;
+}
+
+// Expands -i address:first-last into one -i per port. Returns 0 when arg
+// has no port range: the text after the last ':' must be only digits and
+// a '-', so an IPv6 zone such as fe80::1%eth-0 is left to sock_pton(), and
+// an IPv6 address must be in brackets, as in [2001:db8::1]:100-102.
+static int add_port_range(struct pcp_params *p, const char *arg) {
+    // the address with ":", then up to 5 port digits and the NUL
+    static char range_addrs[MAX_INTERNAL][MAX_RANGE_ADDR + 8];
+    const char *colon = strrchr(arg, ':');
+    const char *dash = colon ? strchr(colon + 1, '-') : NULL;
+    unsigned first, last, port;
+    size_t prefix_len;
+
+    if ((!dash) || (strspn(colon + 1, "0123456789-") != strlen(colon + 1))) {
+        return 0;
+    }
+    if (memchr(arg, ':', (size_t)(colon - arg)) &&
+        ((colon == arg) || (colon[-1] != ']'))) {
+        return 0;
+    }
+    if ((parse_port(colon + 1, dash, &first) != 0) ||
+        (parse_port(dash + 1, dash + strlen(dash), &last) != 0) ||
+        (first == 0) || (first > last)) {
+        (void)fprintf(stderr,
+                      "Invalid port range in '%s': use first-last, with "
+                      "1 <= first <= last <= 65535.\n",
+                      arg);
+        exit(1);
+    }
+    if (last - first + 1 > MAX_INTERNAL - p->int_addr_count) {
+        (void)fprintf(stderr,
+                      "Port range in '%s' has %u ports; %u of at most %d "
+                      "mappings per run are left.\n",
+                      arg, last - first + 1,
+                      (unsigned)(MAX_INTERNAL - p->int_addr_count),
+                      MAX_INTERNAL);
+        exit(1);
+    }
+    prefix_len = (size_t)(colon - arg) + 1;
+    if (prefix_len > MAX_RANGE_ADDR) {
+        (void)fprintf(stderr, "Address in '%s' is too long.\n", arg);
+        exit(1);
+    }
+    for (port = first; port <= last; port++) {
+        char *addr = range_addrs[p->int_addr_count];
+
+        (void)snprintf(addr, sizeof(range_addrs[0]), "%.*s%u", (int)prefix_len,
+                       arg, port);
+        if (!p->int_addr) {
+            p->int_addr = addr;
+        }
+        p->int_addrs[p->int_addr_count++] = addr;
+    }
+    return 1;
+}
+
 static inline void parse_opt_int(struct pcp_params *p) {
-    p->int_addr = optarg;
+    if (add_port_range(p, optarg)) {
+        p->has_mappeer_data = 1;
+        return;
+    }
+    if (p->int_addr_count == MAX_INTERNAL) {
+        (void)fprintf(stderr, "At most %d internal addresses (-i) per run.\n",
+                      MAX_INTERNAL);
+        exit(1);
+    }
+    if (!p->int_addr) {
+        p->int_addr = optarg;
+    }
+    p->int_addrs[p->int_addr_count++] = optarg;
     p->has_mappeer_data = 1;
 }
 
