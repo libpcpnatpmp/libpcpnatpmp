@@ -25,6 +25,70 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(PCP_USE_IPV6_SOCKET) && !defined(WIN32)
+#include <ifaddrs.h>
+#include <net/if.h>
+
+#include "findsaddr.h"
+
+// A server at a link-local address gets a global source of the same
+// interface when it has one; a mapping of a link-local address is useless.
+static void test_link_local_server_src(void) {
+    struct ifaddrs *list, *a, *b;
+    struct in6_addr kernel_pick;
+    int have_kernel_pick =
+        findsaddr6((struct sockaddr_in6 *)Sock_pton("[2001:db8::1]:1"),
+                   &kernel_pick, NULL) == NULL;
+
+    TEST(getifaddrs(&list) == 0);
+    for (a = list; a != NULL; a = a->ifa_next) {
+        struct sockaddr_in6 server;
+        const struct in6_addr *src;
+        pcp_ctx_t *ctx;
+        int has_global = 0, src_is_global = 0, kernel_pick_here = 0;
+
+        if (a->ifa_addr == NULL || a->ifa_addr->sa_family != AF_INET6 ||
+            !IN6_IS_ADDR_LINKLOCAL(
+                &((struct sockaddr_in6 *)a->ifa_addr)->sin6_addr)) {
+            continue;
+        }
+        memcpy(&server, a->ifa_addr, sizeof(server));
+        // BSDs keep the scope in bytes 2-3 of a link-local address
+        server.sin6_addr.s6_addr[2] = server.sin6_addr.s6_addr[3] = 0;
+        server.sin6_scope_id = if_nametoindex(a->ifa_name);
+        server.sin6_port = htons(5351);
+
+        ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
+        TEST(pcp_add_server(ctx, (struct sockaddr *)&server, 2) == 0);
+        src = (const struct in6_addr *)get_pcp_server(ctx, 0)->src_ip;
+        for (b = list; b != NULL; b = b->ifa_next) {
+            const struct in6_addr *ip;
+
+            if (b->ifa_addr == NULL || b->ifa_addr->sa_family != AF_INET6 ||
+                strcmp(b->ifa_name, a->ifa_name) != 0) {
+                continue;
+            }
+            ip = &((struct sockaddr_in6 *)b->ifa_addr)->sin6_addr;
+            if (!IN6_IS_ADDR_LINKLOCAL(ip)) {
+                has_global = 1;
+                src_is_global |= IN6_ARE_ADDR_EQUAL(ip, src);
+                kernel_pick_here |=
+                    have_kernel_pick && IN6_ARE_ADDR_EQUAL(ip, &kernel_pick);
+            }
+        }
+        printf("%s: %s\n", a->ifa_name,
+               has_global ? "has a global address" : "link-local only");
+        TEST(has_global ? src_is_global : IN6_IS_ADDR_LINKLOCAL(src));
+        // of several, the one the kernel picks for a global destination,
+        // the temporary one when the host prefers those (RFC 6724, rule 7)
+        if (kernel_pick_here) {
+            TEST(IN6_ARE_ADDR_EQUAL(&kernel_pick, src));
+        }
+        pcp_terminate(ctx, 1);
+    }
+    freeifaddrs(list);
+}
+#endif
 
 int main(void) {
     pcp_flow_t *f1, *f2;
@@ -423,6 +487,10 @@ int main(void) {
          PCP_ERR_UNSUP_VERSION);
     TEST(pcp_add_server(ctx, Sock_pton("[::ffff:127.0.0.2]:5351"), 0) >= 0);
     pcp_terminate(ctx, 1);
+
+#if defined(PCP_USE_IPV6_SOCKET) && !defined(WIN32)
+    test_link_local_server_src();
+#endif
 
     printf("Tests succeeded.\n\n");
 
