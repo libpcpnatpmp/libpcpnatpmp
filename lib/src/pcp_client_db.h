@@ -250,6 +250,10 @@ struct pcp_server {
     pcp_flow_t *epoch_check_msg;
     // when the server last answered anything (0: never)
     time_t last_response;
+    // after NO_RESOURCES, no new mappings are asked for until
+    // no_resources_until, and no requests at all if no_resources_all
+    struct timeval no_resources_until;
+    uint8_t no_resources_all;
     void *app_data;
 };
 
