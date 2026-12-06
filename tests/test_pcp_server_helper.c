@@ -227,3 +227,32 @@ void test_sleep_ms(int timeout_ms) {
     usleep((useconds_t)timeout_ms * 1000);
 #endif
 }
+
+int test_free_udp_port(const char *address, char *port, size_t port_size) {
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    PCP_SOCKET sock;
+    int ret = -1;
+
+    if (sock_pton(address, (struct sockaddr *)&addr) != 0) {
+        return -1;
+    }
+    sock = socket(addr.ss_family, SOCK_DGRAM, 0);
+    if (sock == PCP_INVALID_SOCKET) {
+        return -1;
+    }
+    if ((bind(sock, (struct sockaddr *)&addr,
+              SA_LEN((struct sockaddr *)&addr)) == 0) &&
+        (getsockname(sock, (struct sockaddr *)&addr, &len) == 0)) {
+        unsigned short bound_port =
+            addr.ss_family == AF_INET6
+                ? ntohs(((struct sockaddr_in6 *)&addr)->sin6_port)
+                : ntohs(((struct sockaddr_in *)&addr)->sin_port);
+
+        if (snprintf(port, port_size, "%hu", bound_port) < (int)port_size) {
+            ret = 0;
+        }
+    }
+    CLOSE(sock);
+    return ret;
+}

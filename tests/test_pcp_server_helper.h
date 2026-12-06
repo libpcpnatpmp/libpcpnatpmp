@@ -47,4 +47,11 @@ int test_pcp_flow_succeeds(pcp_ctx_t *ctx, struct sockaddr *source,
 
 void test_sleep_ms(int timeout_ms);
 
+// Writes a UDP port that is free on the numeric address to port as a
+// decimal string, for a server the test starts on it. The port is released
+// before returning, so another process can take it before the server binds;
+// a fixed port collides with every other run of the test on the host.
+// Returns 0 on success, -1 on failure.
+int test_free_udp_port(const char *address, char *port, size_t port_size);
+
 #endif /* TEST_PCP_SERVER_HELPER_H_ */
