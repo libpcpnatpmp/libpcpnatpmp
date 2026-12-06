@@ -580,6 +580,11 @@ static void test_multi_map(void) {
              "external address (-e) takes one internal"},
             {{"-i", "127.0.0.1:20001-20065", "-e", ":5"},
              "has 65 ports; 64 of at most 64 mappings"},
+            // -t -u names the protocols, and a PEER takes one
+            {{"-i", "127.0.0.1:1234", "-t", "-u", "-n", "17"}, "leave out -n"},
+            {{"-i", "127.0.0.1:1234", "-p", "127.0.0.1:9", "-t", "-u"},
+             "PEER (-p) takes one protocol"},
+            {{"-i", "127.0.0.1:1-40", "-t", "-u"}, "more than 64 mappings"},
         };
         size_t i;
 
@@ -626,6 +631,52 @@ static void test_multi_map(void) {
         result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
         expect_exit_code(&result, 1);
         TEST(!contains_string(result.stderr_data, "port range"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        // -t -u in either order: one MAP per protocol for each port
+        static const struct {
+            const char *internal;
+            const char *first;
+            const char *second;
+            int ports;
+        } both[] = {
+            {"127.0.0.1:27015-27016", "-t", "-u", 2},
+            {"127.0.0.1:27015", "-u", "-t", 1},
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(both) / sizeof(both[0]); i++) {
+            config.server_port = free_port(port, sizeof(port), "0.0.0.0");
+            config.server_info.end_after_recv = (uint8_t)(2 * both[i].ports);
+            build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                             config.server_port);
+            char *argv[] = {"pcpnatpmpc",
+                            "-d",
+                            "-s",
+                            server_arg,
+                            "-i",
+                            (char *)both[i].internal,
+                            (char *)both[i].first,
+                            (char *)both[i].second};
+            result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                          argv, &config, 1);
+            expect_exit_code(&result, 0);
+            TEST(count_rows(result.stdout_data, " TCP ") == both[i].ports);
+            TEST(count_rows(result.stdout_data, " UDP ") == both[i].ports);
+            free_cli_run_result(&result);
+        }
+    }
+
+    {
+        // with only one of -t and -u, the last of -t, -u and -n wins, so
+        // -t -n 17 asks for UDP
+        char *argv[] = {"pcpnatpmpc",     "-d", "-s", idle_arg, "-T", "0", "-i",
+                        "127.0.0.1:1234", "-t", "-n", "17"};
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        expect_exit_code(&result, 2);
+        TEST(contains_string(result.stdout_data, " UDP "));
         free_cli_run_result(&result);
     }
 
