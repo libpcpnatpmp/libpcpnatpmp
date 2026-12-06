@@ -85,6 +85,7 @@ TESTS = tests/test_flow_notify \
         tests/test_pcp_server \
         tests/test_sock_ntop \
         tests/test_pcp_logger \
+        tests/test_link_local_server \
         tests/test_pcp_msg \
         tests/test_server_reping \
         tests/test_error_lifetime \

@@ -32,4 +32,10 @@ const char *findsaddr(register const struct sockaddr_in *to,
 const char *findsaddr6(register const struct sockaddr_in6 *to,
                        register struct in6_addr *from, uint32_t *from_scope_id);
 
+#ifndef WIN32
+unsigned interface_index_of(const struct in6_addr *ip);
+#endif
+
+void findsaddr6_prefer_global(struct in6_addr *from, uint32_t scope_id);
+
 #endif // FINDSADDR_UDP_H_

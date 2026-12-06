@@ -90,6 +90,11 @@ set (TEST_PCP_CLIENT_PEER_OPCODE_SOURCES
 )
 add_executable (test_pcp_client_peer_opcode
                 ${TEST_PCP_CLIENT_PEER_OPCODE_SOURCES})
+set (TEST_LINK_LOCAL_SERVER_SOURCES
+    test_link_local_server.c
+    ${TEST_PCP_SERVER_HELPER_SOURCES}
+)
+add_executable (test_link_local_server ${TEST_LINK_LOCAL_SERVER_SOURCES})
 add_executable (test_pcp_logger test_pcp_logger.c)
 add_executable (test_pcp_msg test_pcp_msg.c)
 add_executable (test_ping_gws test_server_discovery.c)
@@ -149,6 +154,7 @@ target_link_libraries (test_pcp_cli_nonce pcpnatpmp)
 target_link_libraries (test_pcp_client_db pcpnatpmp)
 target_link_libraries (test_pcp_client_map_opcode pcpnatpmp)
 target_link_libraries (test_pcp_client_peer_opcode pcpnatpmp)
+target_link_libraries (test_link_local_server pcpnatpmp)
 target_link_libraries (test_pcp_logger pcpnatpmp)
 target_link_libraries (test_pcp_msg pcpnatpmp)
 target_link_libraries (test_pcp_server pcpnatpmp)
@@ -185,6 +191,7 @@ register_pcp_test (test_pcp_cli_nonce)
 register_pcp_test (test_pcp_client_db)
 register_pcp_test (test_pcp_client_map_opcode)
 register_pcp_test (test_pcp_client_peer_opcode)
+register_pcp_test (test_link_local_server)
 register_pcp_test (test_pcp_logger)
 register_pcp_test (test_pcp_msg)
 register_pcp_test (test_pcp_server)

@@ -128,14 +128,14 @@ static pcp_errno psd_fill_pcp_server_src(pcp_server_t *s) {
         PCP_LOG_END(PCP_LOGLVL_DEBUG);
         return PCP_ERR_UNKNOWN;
     }
+    if ((s->pcp_scope_id == 0) && (IN6_IS_ADDR_LINKLOCAL(&src_ip))) {
+        s->pcp_scope_id = src_scope_id;
+    }
+    findsaddr6_prefer_global(&src_ip, src_scope_id);
     s->src_ip[0] = S6_ADDR32(&src_ip)[0];
     s->src_ip[1] = S6_ADDR32(&src_ip)[1];
     s->src_ip[2] = S6_ADDR32(&src_ip)[2];
     s->src_ip[3] = S6_ADDR32(&src_ip)[3];
-
-    if ((s->pcp_scope_id == 0) && (IN6_IS_ADDR_LINKLOCAL(&src_ip))) {
-        s->pcp_scope_id = src_scope_id;
-    }
 #endif // PCP_USE_IPV6_SOCKET
     // here, so that servers found by autodiscovery join as well; the
     // client's socket is not on port 5350, so it also listens there
