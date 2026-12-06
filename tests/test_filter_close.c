@@ -2,7 +2,7 @@
  *------------------------------------------------------------------
  * test_filter_close.c
  *
- * A MAP flow with a FILTER option is sent with it, but closing it sends a
+ * A MAP flow with FILTER options is sent with them, but closing it sends a
  * MAP with lifetime 0 and no FILTER option: RFC 6887 section 13.3 makes a
  * delete with a FILTER option MALFORMED_OPTION. The datagrams are looked at
  * as the library hands them to its socket; no server answers.
@@ -72,11 +72,15 @@ int main(void) {
                         600, NULL);
     TEST(flow != NULL);
     TEST(sock_pton("198.18.0.1:1111", (struct sockaddr *)&filter) == 0);
-    pcp_flow_set_filter_opt(flow, (struct sockaddr *)&filter, 32);
+    TEST(pcp_flow_set_filter_opt(flow, (struct sockaddr *)&filter, 32) ==
+         PCP_ERR_SUCCESS);
+    TEST(sock_pton("198.18.0.2:2222", (struct sockaddr *)&filter) == 0);
+    TEST(pcp_flow_set_filter_opt(flow, (struct sockaddr *)&filter, 32) ==
+         PCP_ERR_SUCCESS);
 
     pcp_pulse(ctx, &tout);
-    /* the MAP with its FILTER option: 24 + 36 + 24 octets */
-    TEST(last_len == 84);
+    /* the MAP with its two FILTER options: 24 + 36 + 2 x 24 octets */
+    TEST(last_len == 108);
     TEST((last[1] & 0x7f) == 1 && last_lifetime() == 600);
 
     last_len = 0;
