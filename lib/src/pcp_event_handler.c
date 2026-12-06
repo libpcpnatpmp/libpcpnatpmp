@@ -499,6 +499,21 @@ static int count_waiting_iter(pcp_flow_t *f, void *data) {
     return 0;
 }
 
+struct other_waiting {
+    const pcp_flow_t *flow;
+    uint32_t server_indx;
+};
+
+// stops at another flow to the same server that waits for a response; a
+// retransmission pacing put off still waits for one
+static int other_waiting_iter(pcp_flow_t *f, void *data) {
+    const struct other_waiting *d = data;
+
+    return f != d->flow && f->pcp_server_indx == d->server_indx &&
+           (f->state == pfs_wait_resp ||
+            (f->state == pfs_send && f->resend_deferred));
+}
+
 // returns 1 if the flow may not send now; its timeout is then set to the end
 // of the current window
 static int pace_defer(pcp_flow_t *f, int first_transmission) {
@@ -507,11 +522,28 @@ static int pace_defer(pcp_flow_t *f, int first_transmission) {
         f->timeout = server->restart_resend_at;
         return 1;
     }
+    // RFC 6886 section 3.1: requests to a NAT-PMP gateway go one at a time,
+    // the next once the gateway has answered the one before. A delete is not
+    // held back: a client SHOULD send at least one, and pcp_terminate() sends
+    // each closed flow's in a single pulse.
+    if (server && server->pcp_version == 0 && first_transmission &&
+        f->lifetime != 0) {
+        struct other_waiting d = {f, f->pcp_server_indx};
+
+        // the iteration stops, with success, at such a flow
+        if (pcp_db_foreach_flow(f->ctx, other_waiting_iter, &d) ==
+            PCP_ERR_SUCCESS) {
+            pcp_gettime(&f->timeout);
+            f->timeout.tv_usec += PCP_PACE_WINDOW_MS * 1000;
+            timeval_align(&f->timeout);
+            return 1;
+        }
+    }
 #if PCP_PACE_BURST > 0
     pcp_ctx_t *ctx = f->ctx;
     struct timeval now;
 
-    gettimeofday(&now, NULL);
+    pcp_gettime(&now);
     if (timeval_comp(&ctx->pace_window_end, &now) <= 0) {
         ctx->pace_window_end = now;
         ctx->pace_window_end.tv_usec += PCP_PACE_WINDOW_MS * 1000;
@@ -541,7 +573,7 @@ static int pace_defer(pcp_flow_t *f, int first_transmission) {
 
 // Sets f->timeout `ms` from now, and with a time limit no later than it.
 static void set_resend_timeout(pcp_flow_t *f, uint32_t ms) {
-    gettimeofday(&f->timeout, NULL);
+    pcp_gettime(&f->timeout);
     f->timeout.tv_sec += ms / 1000;
     f->timeout.tv_usec += (ms % 1000) * 1000;
     if (f->timeout.tv_usec >= 1000000) {
@@ -573,7 +605,7 @@ static int give_up_resending(pcp_flow_t *f, pcp_server_t *s) {
     struct timeval now, elapsed, first = f->first_sent;
     int64_t ms;
 
-    gettimeofday(&now, NULL);
+    pcp_gettime(&now);
     timeval_subtract(&elapsed, &now, &first);
     ms = (int64_t)elapsed.tv_sec * 1000 + elapsed.tv_usec / 1000;
     ++f->retry_count;
@@ -622,7 +654,7 @@ static pcp_flow_event_e fhndl_send(pcp_flow_t *f, pcp_recv_msg_t *msg) {
     // a new request: its attempts and time limit count from here
     f->resend_timeout = s->pcp_version == 0 ? NATPMP_RETX_IRT : PCP_RETX_IRT;
     f->retry_count = 0;
-    gettimeofday(&f->first_sent, NULL);
+    pcp_gettime(&f->first_sent);
     set_resend_timeout(f, f->resend_timeout);
 
     PCP_LOG_END(PCP_LOGLVL_DEBUG);
@@ -687,7 +719,7 @@ static pcp_flow_event_e fhndl_shortlifeerror(pcp_flow_t *f,
 
     f->recv_result = msg->recv_result;
 
-    gettimeofday(&f->timeout, NULL);
+    pcp_gettime(&f->timeout);
     f->timeout.tv_sec +=
         MIN(MAX(msg->recv_lifetime, PCP_MIN_ERROR_WAIT), PCP_MAX_ERROR_WAIT);
 
@@ -731,7 +763,7 @@ static pcp_flow_event_e fhndl_received_success(pcp_flow_t *f,
     }
     f->recv_result = msg->recv_result;
 
-    gettimeofday(&ctv, NULL);
+    pcp_gettime(&ctv);
 
     if (msg->recv_lifetime == 0) {
         f->timeout.tv_sec = 0;
@@ -762,7 +794,7 @@ static pcp_flow_event_e fhndl_send_renew(pcp_flow_t *f,
         return fev_failed;
     }
 
-    gettimeofday(&f->timeout, NULL);
+    pcp_gettime(&f->timeout);
     timeout_add = (long)((f->recv_lifetime - f->timeout.tv_sec) >> 1);
 
     if (timeout_add == 0) {
@@ -799,7 +831,7 @@ static pcp_flow_event_e fhndl_waitresp(pcp_flow_t *f,
                                        UNUSED pcp_recv_msg_t *msg) {
     struct timeval ctv;
 
-    gettimeofday(&ctv, NULL);
+    pcp_gettime(&ctv);
     if (timeval_comp(&f->timeout, &ctv) < 0) {
         return fev_failed;
     }
@@ -999,7 +1031,7 @@ static int check_flow_timeout(pcp_flow_t *f, void *timeout) {
 
     if (server && server->restart_pending) {
         struct timeval remaining;
-        gettimeofday(&ctv, NULL);
+        pcp_gettime(&ctv);
         timeval_subtract(&remaining, &server->restart_resend_at, &ctv);
         if ((tout->tv_sec == 0 && tout->tv_usec == 0) ||
             timeval_comp(&remaining, tout) < 0) {
@@ -1012,7 +1044,7 @@ static int check_flow_timeout(pcp_flow_t *f, void *timeout) {
         return 0;
     }
 
-    gettimeofday(&ctv, NULL);
+    pcp_gettime(&ctv);
     if (timeval_comp(&f->timeout, &ctv) <= 0) {
         // timed out
         if (f->state == pfs_wait_resp) {
@@ -1130,7 +1162,7 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
     while ((msg = get_ping_msg(s)) != NULL) {
 #ifndef PCP_DISABLE_NATPMP
         if (s->pcp_version == 0 && !(msg = create_natpmp_ann_msg(s))) {
-            gettimeofday(&s->next_timeout, NULL);
+            pcp_gettime(&s->next_timeout);
             return pss_set_not_working;
         }
 #endif
@@ -1147,7 +1179,7 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
         }
 #ifndef PCP_DISABLE_NATPMP
         if (has_natpmp_announce_probe(s)) {
-            gettimeofday(&s->next_timeout, NULL);
+            pcp_gettime(&s->next_timeout);
             return pss_set_not_working;
         }
 #endif
@@ -1163,7 +1195,7 @@ static pcp_server_state_e handle_wait_ping_resp_timeout(pcp_server_t *s) {
         struct timeval now;
 
         // Adding a queued flow can wake the server before the probe is due.
-        gettimeofday(&now, NULL);
+        pcp_gettime(&now);
         if (timeval_comp(&now, &s->ping_flow_msg->timeout) < 0) {
             s->next_timeout = s->ping_flow_msg->timeout;
             return pss_wait_ping_resp;
@@ -1172,13 +1204,13 @@ static pcp_server_state_e handle_wait_ping_resp_timeout(pcp_server_t *s) {
 #endif
     // the ping's own retransmission gives up, in give_up_resending()
     if (!s->ping_flow_msg) {
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         return pss_ping;
     }
 
     if (handle_flow_event(s->ping_flow_msg, fev_flow_timedout, NULL) ==
         pfs_failed) {
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         return pss_set_not_working;
     }
 
@@ -1213,7 +1245,7 @@ static pcp_server_state_e handle_wait_ping_resp_recv(pcp_server_t *s) {
             s->next_timeout = probe->timeout;
             return pss_wait_ping_resp;
         }
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         if (msg->recv_result != PCP_RES_SUCCESS) {
             return pss_set_not_working;
         }
@@ -1296,7 +1328,7 @@ static pcp_server_state_e handle_version_negotiation(pcp_server_t *s) {
         }
         ping_msg = create_natpmp_ann_msg(s);
         if (!ping_msg) {
-            gettimeofday(&s->next_timeout, NULL);
+            pcp_gettime(&s->next_timeout);
             return pss_set_not_working;
         }
     }
@@ -1328,7 +1360,7 @@ static pcp_server_state_e handle_send_all_msgs(pcp_server_t *s) {
     struct flow_iterator_data d = {s, fev_server_initialized};
 
     pcp_db_foreach_flow(s->ctx, flow_send_event_iter, &d);
-    gettimeofday(&s->next_timeout, NULL);
+    pcp_gettime(&s->next_timeout);
 
     return pss_wait_io_calc_nearest_timeout;
 }
@@ -1340,7 +1372,7 @@ static uint32_t random_below(const pcp_ctx_t *ctx, uint32_t bound) {
     int local;
     uint64_t x;
 
-    gettimeofday(&now, NULL);
+    pcp_gettime(&now);
     x = (uint64_t)now.tv_sec * 1000003u + (uint64_t)now.tv_usec;
     x ^= (uint64_t)(uintptr_t)ctx << 17;
     x ^= (uint64_t)(uintptr_t)&local << 5;
@@ -1372,7 +1404,7 @@ static pcp_server_state_e handle_server_restart(pcp_server_t *s) {
     uint32_t max_ms = MIN(s->ctx->restart_delay_max_ms, 5000u);
     struct timeval now;
 
-    gettimeofday(&now, NULL);
+    pcp_gettime(&now);
     if (s->restart_pending) {
         // already waiting; a second sign of the same restart changes nothing
         s->next_timeout = s->restart_resend_at;
@@ -1417,7 +1449,7 @@ static pcp_server_state_e handle_wait_io_receive_msg(pcp_server_t *s) {
                 "PCP server %s returned "
                 "result_code=Unsupported version",
                 s->pcp_server_paddr);
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         s->next_version = msg->recv_version;
         return pss_version_negotiation;
     case PCP_RES_ADDRESS_MISMATCH:
@@ -1426,20 +1458,20 @@ static pcp_server_state_e handle_wait_io_receive_msg(pcp_server_t *s) {
                 "between client and PCP server %s. "
                 "Sending of PCP messages was disabled.",
                 s->pcp_server_paddr);
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         return pss_set_not_working;
     }
 
     f = server_process_rcvd_pcp_msg(s, msg);
 
     if (compare_epochs(msg, s)) {
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         s->restart_flow_msg = f;
 
         return pss_server_restart;
     }
 
-    gettimeofday(&s->next_timeout, NULL);
+    pcp_gettime(&s->next_timeout);
 
     return pss_wait_io_calc_nearest_timeout;
 }
@@ -1502,7 +1534,7 @@ static void plan_epoch_check(pcp_server_t *s) {
         s->epoch_check_at.tv_usec = 0;
         return;
     }
-    gettimeofday(&now, NULL);
+    pcp_gettime(&now);
     if (s->epoch_check_at.tv_sec == 0 && s->epoch_check_at.tv_usec == 0) {
         uint32_t ms;
 
@@ -1526,7 +1558,7 @@ static void plan_epoch_check(pcp_server_t *s) {
 static pcp_server_state_e handle_wait_io_timeout(pcp_server_t *s) {
     struct timeval ctv;
 
-    gettimeofday(&ctv, NULL);
+    pcp_gettime(&ctv);
     if (s->restart_pending && timeval_comp(&s->restart_resend_at, &ctv) <= 0) {
         resend_after_restart(s);
     }
@@ -1543,7 +1575,7 @@ static pcp_server_state_e handle_wait_io_timeout(pcp_server_t *s) {
     pcp_db_foreach_flow(s->ctx, check_flow_timeout, &s->next_timeout);
 
     if ((s->next_timeout.tv_sec != 0) || (s->next_timeout.tv_usec != 0)) {
-        gettimeofday(&ctv, NULL);
+        pcp_gettime(&ctv);
         s->next_timeout.tv_sec += ctv.tv_sec;
         s->next_timeout.tv_usec += ctv.tv_usec;
         timeval_align(&s->next_timeout);
@@ -1576,7 +1608,7 @@ static pcp_server_state_e handle_server_set_not_working(pcp_server_t *s) {
     s->epoch_check_at.tv_sec = 0;
     s->epoch_check_at.tv_usec = 0;
 
-    gettimeofday(&s->next_timeout, NULL);
+    pcp_gettime(&s->next_timeout);
     s->next_timeout.tv_sec += PCP_SERVER_DISCOVERY_RETRY_DELAY;
 
     return pss_not_working;
@@ -1585,7 +1617,7 @@ static pcp_server_state_e handle_server_set_not_working(pcp_server_t *s) {
 static pcp_server_state_e handle_server_not_working(pcp_server_t *s) {
     struct timeval ctv;
 
-    gettimeofday(&ctv, NULL);
+    pcp_gettime(&ctv);
     if (timeval_comp(&ctv, &s->next_timeout) < 0) {
         pcp_recv_msg_t *msg = &s->ctx->msg;
         pcp_flow_t *f;
@@ -1612,7 +1644,7 @@ static pcp_server_state_e handle_server_not_working(pcp_server_t *s) {
 
         s->epoch = msg->recv_epoch;
         s->cepoch = msg->received_time;
-        gettimeofday(&s->next_timeout, NULL);
+        pcp_gettime(&s->next_timeout);
         s->restart_flow_msg = f;
 
         return pss_server_restart;
@@ -1633,7 +1665,7 @@ static pcp_server_state_e handle_server_reping(pcp_server_t *s) {
     }
 #endif
     s->pcp_version = PCP_MAX_SUPPORTED_VERSION;
-    gettimeofday(&s->next_timeout, NULL);
+    pcp_gettime(&s->next_timeout);
 
     return pss_ping;
 }
@@ -1662,7 +1694,7 @@ static pcp_server_state_e log_unexepected_state_event(pcp_server_t *s) {
             " and there is no event handler defined.",
             s->server_state, s->pcp_server_paddr);
 
-    gettimeofday(&s->next_timeout, NULL);
+    pcp_gettime(&s->next_timeout);
     return pss_set_not_working;
 }
 // LCOV_EXCL_STOP
@@ -1770,7 +1802,7 @@ static int hserver_iter(pcp_server_t *s, void *data) {
         run_server_state_machine(s, ev);
 
     while (1) {
-        gettimeofday(&ctv, NULL);
+        pcp_gettime(&ctv);
         if (((s->next_timeout.tv_sec == 0) && (s->next_timeout.tv_usec == 0)) ||
             (!timeval_subtract(&ctv, &s->next_timeout, &ctv))) {
             break;
@@ -1822,8 +1854,10 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
         uint32_t scope_id;
         pcp_server_t *s;
         struct hserver_iter_data param = {NULL, pcpe_io_event};
+        struct timeval now;
 
-        msg->received_time = time(NULL);
+        pcp_gettime(&now);
+        msg->received_time = now.tv_sec;
 
         if (!validate_pcp_msg(msg)) {
             PCP_LOG(PCP_LOGLVL_PERR, "%s", "Invalid PCP msg");
@@ -1910,7 +1944,7 @@ void pcp_flow_updated(pcp_flow_t *f) {
     if (!f)
         return;
 
-    gettimeofday(&curtime, NULL);
+    pcp_gettime(&curtime);
     s = get_pcp_server(f->ctx, f->pcp_server_indx);
     if (s) {
         s->next_timeout = curtime;
