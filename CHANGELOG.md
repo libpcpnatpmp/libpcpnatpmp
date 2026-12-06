@@ -10,12 +10,18 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 
 - `pcp_flow_info_t.pcp_version`: the protocol version spoken with the flow's
   server, so a client can tell a PCP mapping from a NAT-PMP one (version 0).
+- `pcp_set_server_version()`: the version of every server added so far, such as the gateways `pcp_init()` found; 0 starts them as NAT-PMP gateways.
 - `pcp_set_restart_delay()`: the longest random wait before re-sending after a server restart (default 5000 ms, 0 turns it off).
 - `pcp_set_response_timeout()`: how long a server that does not answer is given from the first request before its flows fail (default 10000 ms; 0 resends until the server answers, for NAT-PMP and PCP alike).
+- Log lines name a NAT-PMP gateway as such and show the server's protocol version.
+- `pcpnatpmpc` warns about a `-v` after the last `-s`: it has no effect.
+- `pcpnatpmpc -v` with no `-s` applies to the gateways auto-discovery finds.
+- `pcpnatpmpc -v 0` with an IPv6 `-s` server exits with an error: NAT-PMP needs an IPv4 server.
 - `pcpnatpmpc` says why a flow failed: the result code the server refused it with, or that there was none because the server did not answer or the request could not be sent.
 
 ### Fixed
 
+- `pcp_add_server()` refuses version 0 for an IPv6 address with `PCP_ERR_UNSUP_VERSION`: NAT-PMP runs over IPv4 only (RFC 6886).
 - A flow from a global IPv6 address through a link-local server (the usual
   default router) got no matching replies, since its key kept the source's
   scope while each reply's key has none. Only a link-local source now keeps a

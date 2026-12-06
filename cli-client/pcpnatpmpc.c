@@ -537,6 +537,14 @@ int main(int argc, char *argv[]) {
 
     parse_params(&p, argc, argv);
 
+    // pcp_servers lists the -s servers last first
+    if (p.pcp_servers && p.pcp_servers->version != p.pcp_version) {
+        fprintf(stderr,
+                "Warning: -v %d after the last -s has no effect; "
+                "put -v before -s.\n",
+                p.pcp_version);
+    }
+
     if ((p.int_addr) &&
         (0 != sock_pton(p.int_addr, (struct sockaddr *)&source_ip))) {
         fprintf(stderr, "Entered invalid internal address!\n");
@@ -584,13 +592,22 @@ int main(int argc, char *argv[]) {
     } else {
         p.ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
     }
+    // -v with no -s: the gateways pcp_init() found take it
+    if (!p.pcp_servers) {
+        pcp_set_server_version(p.ctx, p.pcp_version);
+    }
 
     for (server = p.pcp_servers; server != NULL; server = server->next) {
         struct sockaddr *sa;
 
         sa = Sock_pton(server->server);
-        if (sa) {
-            pcp_add_server(p.ctx, sa, server->version);
+        // -v is checked in parse_opt_version(), so this is version 0 on IPv6
+        if (sa && pcp_add_server(p.ctx, sa, server->version) ==
+                      PCP_ERR_UNSUP_VERSION) {
+            (void)fprintf(stderr,
+                          "-v 0 (NAT-PMP) needs an IPv4 server, not %s.\n",
+                          server->server);
+            exit(1);
         }
     }
 

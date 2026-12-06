@@ -406,16 +406,17 @@ static pcp_errno pcp_flow_send_msg(pcp_flow_t *flow, pcp_server_t *s) {
             (socklen_t)SA_LEN((struct sockaddr *)&s->pcp_server_saddr));
         if (ret <= 0) {
             PCP_LOG(PCP_LOGLVL_WARN,
-                    "Error occurred while sending "
-                    "PCP packet to server %s",
-                    s->pcp_server_paddr);
+                    "Error occurred while sending packet to %s %s",
+                    pcp_server_kind(s), s->pcp_server_paddr);
             PCP_LOG_END(PCP_LOGLVL_DEBUG);
             return PCP_ERR_SEND_FAILED;
         }
         to_send_count -= ret;
     }
 
-    PCP_LOG(PCP_LOGLVL_INFO, "Sent PCP MSG (flow bucket:%d)", flow->key_bucket);
+    PCP_LOG(PCP_LOGLVL_INFO, "Sent MSG to %s %s (version %d, flow bucket:%d)",
+            pcp_server_kind(s), s->pcp_server_paddr, s->pcp_version,
+            flow->key_bucket);
 
     pcp_flow_clear_msg_buf(flow);
 
@@ -584,8 +585,8 @@ static int give_up_resending(pcp_flow_t *f, pcp_server_t *s) {
     PCP_LOG(PCP_LOGLVL_WARN,
             "%s %s did not answer %u requests in %lld ms; "
             "giving up.",
-            s->pcp_version == 0 ? "NAT-PMP gateway" : "PCP server",
-            s->pcp_server_paddr, f->retry_count, (long long)ms);
+            pcp_server_kind(s), s->pcp_server_paddr, f->retry_count,
+            (long long)ms);
     return 1;
 }
 
@@ -953,7 +954,7 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
         char in6[INET6_ADDRSTRLEN];
 
         PCP_LOG(PCP_LOGLVL_INFO, "%s",
-                "Couldn't find matching flow to received PCP message.");
+                "Couldn't find matching flow to received message.");
         PCP_LOG(PCP_LOGLVL_PERR, "  Operation   : %u", msg->kd.operation);
         if ((msg->kd.operation == PCP_OPCODE_MAP) ||
             (msg->kd.operation == PCP_OPCODE_PEER)) {
@@ -972,7 +973,7 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
         return NULL;
     }
 
-    PCP_LOG(PCP_LOGLVL_INFO, "Found matching flow %d to received PCP message.",
+    PCP_LOG(PCP_LOGLVL_INFO, "Found matching flow %d to received message.",
             f->key_bucket);
 
     if (breaks_prefer_failure(f, msg)) {
@@ -1135,8 +1136,8 @@ static pcp_server_state_e handle_server_ping(pcp_server_t *s) {
 #endif
         msg->retry_count = 0;
 
-        PCP_LOG(PCP_LOGLVL_INFO, "Pinging PCP server at address %s",
-                s->pcp_server_paddr);
+        PCP_LOG(PCP_LOGLVL_INFO, "Pinging %s %s (version %d)",
+                pcp_server_kind(s), s->pcp_server_paddr, s->pcp_version);
 
         if (handle_flow_event(msg, fev_send, NULL) != pfs_failed) {
             s->next_timeout = msg->timeout;
@@ -1268,8 +1269,8 @@ static pcp_server_state_e handle_version_negotiation(pcp_server_t *s) {
 #endif
     ) {
         PCP_LOG(PCP_LOGLVL_WARN,
-                "Version negotiation failed for PCP server %s. "
-                "Disabling sending PCP messages to this server.",
+                "Version negotiation failed for server %s. "
+                "Disabling sending messages to it.",
                 s->pcp_server_paddr);
 
         return pss_set_not_working;
@@ -1393,8 +1394,8 @@ static pcp_server_state_e handle_server_restart(pcp_server_t *s) {
         timeval_align(&s->restart_resend_at);
         s->restart_pending = 1;
         PCP_LOG(PCP_LOGLVL_INFO,
-                "PCP server %s restarted, re-sending mappings in %u ms",
-                s->pcp_server_paddr, (unsigned)delay_ms);
+                "%s %s restarted, re-sending mappings in %u ms",
+                pcp_server_kind(s), s->pcp_server_paddr, (unsigned)delay_ms);
     }
     s->next_timeout = s->restart_resend_at;
     return pss_wait_io;
@@ -1405,10 +1406,10 @@ static pcp_server_state_e handle_wait_io_receive_msg(pcp_server_t *s) {
     pcp_flow_t *f;
 
     PCP_LOG(PCP_LOGLVL_INFO,
-            "Received PCP packet from server at %s, size %d, result_code %d, "
-            "epoch %d",
-            s->pcp_server_paddr, msg->pcp_msg_len, msg->recv_result,
-            msg->recv_epoch);
+            "Received packet from %s %s (version %u), size %d, "
+            "result_code %d, epoch %d",
+            pcp_server_kind(s), s->pcp_server_paddr, msg->recv_version,
+            msg->pcp_msg_len, msg->recv_result, msg->recv_epoch);
 
     switch (msg->recv_result) {
     case PCP_RES_UNSUPP_VERSION:
@@ -1567,8 +1568,8 @@ static pcp_server_state_e handle_server_set_not_working(pcp_server_t *s) {
     PCP_LOG(PCP_LOGLVL_WARN,
             "%s %s failed to respond. "
             "Disabling sending of messages to it for %d minutes.",
-            s->pcp_version == 0 ? "NAT-PMP gateway" : "PCP server",
-            s->pcp_server_paddr, PCP_SERVER_DISCOVERY_RETRY_DELAY / 60);
+            pcp_server_kind(s), s->pcp_server_paddr,
+            PCP_SERVER_DISCOVERY_RETRY_DELAY / 60);
 
     pcp_db_foreach_flow(s->ctx, flow_send_event_iter, &d);
     // a server found working again plans its own
@@ -1595,10 +1596,10 @@ static pcp_server_state_e handle_server_not_working(pcp_server_t *s) {
         }
 #endif
         PCP_LOG(PCP_LOGLVL_INFO,
-                "Received PCP packet from server at %s, size %d, result_code "
-                "%d, epoch %d",
-                s->pcp_server_paddr, msg->pcp_msg_len, msg->recv_result,
-                msg->recv_epoch);
+                "Received packet from %s %s (version %u), size %d, "
+                "result_code %d, epoch %d",
+                pcp_server_kind(s), s->pcp_server_paddr, msg->recv_version,
+                msg->pcp_msg_len, msg->recv_result, msg->recv_epoch);
 
         switch (msg->recv_result) {
         case PCP_RES_UNSUPP_VERSION:
@@ -1623,7 +1624,7 @@ static pcp_server_state_e handle_server_not_working(pcp_server_t *s) {
 }
 
 static pcp_server_state_e handle_server_reping(pcp_server_t *s) {
-    PCP_LOG(PCP_LOGLVL_INFO, "Trying to ping PCP server %s again. ",
+    PCP_LOG(PCP_LOGLVL_INFO, "Trying to ping %s %s again. ", pcp_server_kind(s),
             s->pcp_server_paddr);
 
 #ifndef PCP_DISABLE_NATPMP
@@ -1641,7 +1642,8 @@ static pcp_server_state_e pcp_terminate_server(pcp_server_t *s) {
     s->next_timeout.tv_sec = 0;
     s->next_timeout.tv_usec = 0;
 
-    PCP_LOG(PCP_LOGLVL_INFO, "PCP server %s terminated. ", s->pcp_server_paddr);
+    PCP_LOG(PCP_LOGLVL_INFO, "%s %s terminated. ", pcp_server_kind(s),
+            s->pcp_server_paddr);
 
     return pss_allocated;
 }
