@@ -97,6 +97,20 @@ typedef void (*external_logger)(pcp_loglvl_e, const char *);
 
 void pcp_set_loggerfn(external_logger ext_log);
 
+/*
+ * Sets the clock the library reads for its timeouts, retransmissions and
+ * lifetimes in place of gettimeofday(), so that a test can move time on
+ * without waiting. Like the logger, it is one for the whole process. NULL,
+ * the default, is the system clock.
+ *
+ * The times in pcp_flow_info_t (recv_lifetime_end, server_last_response)
+ * are in this clock's time too. Log timestamps and the timeout of
+ * pcp_wait(), which sleeps in real time, keep the system clock.
+ */
+typedef void (*pcp_clock_fn)(struct timeval *now);
+
+void pcp_set_clock_fn(pcp_clock_fn clock_fn);
+
 // runtime level of logging
 extern pcp_loglvl_e pcp_log_level;
 
