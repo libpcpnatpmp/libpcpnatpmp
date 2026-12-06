@@ -145,6 +145,9 @@
     } while (0)
 
 #include "pcp_msg.h"
+
+// The time now, by the clock pcp_set_clock_fn() set.
+void pcp_gettime(struct timeval *now);
 // Epoch check of RFC 6887 section 8.5, against the previous response from
 // the server; returns nonzero when the Epoch Time is invalid, a sign that the
 // server lost its mappings. The server's clock may step back by up to one
