@@ -34,6 +34,8 @@
 
 #include <string.h>
 #ifndef WIN32
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -157,6 +159,64 @@ err:
 
     /* No error (string) to return. */
     return (errstr);
+}
+
+// Replace a link-local `from` with a global address of the same interface,
+// if it has one. A mapping of a link-local address cannot be reached from
+// outside the link (RFC 4291, section 2.5.6). Of several, take the one the
+// kernel picks toward a global destination, which follows RFC 6724 and the
+// host's temporary address policy. Windows keeps `from`.
+void findsaddr6_prefer_global(struct in6_addr *from, uint32_t scope_id) {
+#ifndef WIN32
+    struct sockaddr_in6 probe;
+    struct in6_addr kernel_pick;
+    const struct in6_addr *pick = NULL;
+    struct ifaddrs *list, *a;
+    int have_kernel_pick;
+
+    if (!IN6_IS_ADDR_LINKLOCAL(from)) {
+        return;
+    }
+    // 2001:db8::1 (RFC 3849): findsaddr6() only connects, nothing is sent
+    memset(&probe, 0, sizeof(probe));
+    probe.sin6_family = AF_INET6;
+    probe.sin6_addr.s6_addr[0] = 0x20;
+    probe.sin6_addr.s6_addr[1] = 0x01;
+    probe.sin6_addr.s6_addr[2] = 0x0d;
+    probe.sin6_addr.s6_addr[3] = 0xb8;
+    probe.sin6_addr.s6_addr[15] = 1;
+    have_kernel_pick = findsaddr6(&probe, &kernel_pick, NULL) == NULL;
+
+    if (getifaddrs(&list) != 0) {
+        return;
+    }
+    for (a = list; a != NULL; a = a->ifa_next) {
+        const struct in6_addr *ip;
+
+        if (a->ifa_addr == NULL || a->ifa_addr->sa_family != AF_INET6) {
+            continue;
+        }
+        ip = &((struct sockaddr_in6 *)a->ifa_addr)->sin6_addr;
+        if (IN6_IS_ADDR_LINKLOCAL(ip) || IN6_IS_ADDR_LOOPBACK(ip) ||
+            if_nametoindex(a->ifa_name) != scope_id) {
+            continue;
+        }
+        if (pick == NULL) {
+            pick = ip;
+        }
+        if (have_kernel_pick && IN6_ARE_ADDR_EQUAL(ip, &kernel_pick)) {
+            pick = ip;
+            break;
+        }
+    }
+    if (pick != NULL) {
+        *from = *pick;
+    }
+    freeifaddrs(list);
+#else
+    (void)from;
+    (void)scope_id;
+#endif
 }
 
 /* end */
