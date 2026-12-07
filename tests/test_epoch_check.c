@@ -39,6 +39,7 @@
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include "test_macro.h"
+#include "test_scripted_server_helper.h"
 #include "unp.h"
 
 // The test plays the server. When the client's mappings are far from
@@ -135,50 +136,43 @@ static void answer_natpmp(const uint8_t *req) {
     reply(resp, 16);
 }
 
-// Runs the client for `ms` milliseconds, answering and counting requests.
-static void pump(pcp_ctx_t *ctx, int ms) {
-    uint8_t req[1100];
-
-    for (; ms > 0; ms -= 10) {
-        struct timeval tout = {0, 10000};
-        fd_set fds;
-
-        pcp_pulse(ctx, NULL);
-        FD_ZERO(&fds);
-        FD_SET(server, &fds);
-        if (select((int)server + 1, &fds, NULL, NULL, &tout) > 0) {
-            socklen_t len = sizeof(client);
-            int got = (int)recvfrom(server, (char *)req, sizeof(req), 0,
-                                    (struct sockaddr *)&client, &len);
-
-            if (got < 2 || req[0] != version) {
-                continue;
-            }
-            if (version == 0) {
-                if (req[1] == 0) {
-                    seen_announce++;
-                } else if (req[1] == 2 && got >= NATPMP_MAP_LEN) {
-                    seen_map++;
-                } else {
-                    continue;
-                }
-                if (!silent) {
-                    answer_natpmp(req);
-                }
-            } else if (got >= HEADER_LEN) {
-                if ((req[1] & 0x7f) == 0) {
-                    seen_announce++;
-                } else if ((req[1] & 0x7f) == 1) {
-                    seen_map++;
-                } else {
-                    continue;
-                }
-                if (!silent) {
-                    answer_pcp(req, got);
-                }
-            }
+// Answers and counts the requests of the server's `version`.
+static int answer(PCP_SOCKET s, const uint8_t *req, int got,
+                  const struct sockaddr_storage *from) {
+    (void)s;
+    client = *from;
+    if (req[0] != version) {
+        return 0;
+    }
+    if (version == 0) {
+        if (req[1] == 0) {
+            seen_announce++;
+        } else if (req[1] == 2 && got >= NATPMP_MAP_LEN) {
+            seen_map++;
+        } else {
+            return 0;
+        }
+        if (!silent) {
+            answer_natpmp(req);
+        }
+    } else if (got >= HEADER_LEN) {
+        if ((req[1] & 0x7f) == 0) {
+            seen_announce++;
+        } else if ((req[1] & 0x7f) == 1) {
+            seen_map++;
+        } else {
+            return 0;
+        }
+        if (!silent) {
+            answer_pcp(req, got);
         }
     }
+    return 0;
+}
+
+// Runs the client for `ms` milliseconds, answering and counting requests.
+static void pump(pcp_ctx_t *ctx, int ms) {
+    scripted_server_run(ctx, server, ms, answer);
 }
 
 static pcp_flow_info_t flow_info(pcp_flow_t *flow) {

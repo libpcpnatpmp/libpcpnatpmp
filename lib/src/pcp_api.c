@@ -119,6 +119,18 @@ pcp_errno pcp_set_server_version(pcp_ctx_t *ctx, uint8_t pcp_version) {
     return PCP_ERR_SUCCESS;
 }
 
+static pcp_clock_fn clock_fn;
+
+void pcp_set_clock_fn(pcp_clock_fn fn) { clock_fn = fn; }
+
+void pcp_gettime(struct timeval *now) {
+    if (clock_fn) {
+        clock_fn(now);
+    } else {
+        gettimeofday(now, NULL);
+    }
+}
+
 void pcp_set_restart_delay(pcp_ctx_t *ctx, uint32_t max_ms) {
     if (ctx) {
         if (max_ms > 5000) {
@@ -260,6 +272,7 @@ pcp_fstate_e pcp_wait(pcp_flow_t *flow, int timeout, int exit_on_partial_res) {
         break;
     }
 
+    // a wait sleeps in select(), in real time, so its end is real time too
     gettimeofday(&tout_end, NULL);
     tout_end.tv_usec += (timeout * 1000) % 1000000;
     tout_end.tv_sec += tout_end.tv_usec / 1000000;
@@ -355,7 +368,7 @@ static inline void init_flow(pcp_flow_t *f, pcp_server_t *s, int lifetime,
             break;
         }
 
-        gettimeofday(&curtime, NULL);
+        pcp_gettime(&curtime);
         f->lifetime = lifetime;
         f->timeout = curtime;
 
@@ -611,6 +624,29 @@ void pcp_flow_set_lifetime(pcp_flow_t *f, uint32_t lifetime) {
     }
 }
 
+// NAT-PMP has no options (RFC 6886). A flow a NAT-PMP gateway has mapped, or
+// may have mapped as its reply is not in yet, keeps its request unchanged
+// instead of failing, so the mapping is renewed and deleted on close as
+// before.
+static int mapped_on_natpmp(pcp_flow_t *f, const char *option) {
+    struct timeval now;
+
+    pcp_gettime(&now);
+
+    for (; f != NULL; f = f->next_child) {
+        pcp_server_t *s = get_pcp_server(f->ctx, f->pcp_server_indx);
+
+        if (s && s->pcp_version == 0 && f->state != pfs_failed &&
+            (f->recv_lifetime > now.tv_sec || f->state == pfs_wait_resp ||
+             f->resend_deferred)) {
+            PCP_LOG(PCP_LOGLVL_PERR,
+                    "NAT-PMP cannot add %s to a mapping it holds.", option);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 pcp_errno pcp_flow_set_3rd_party_opt(pcp_flow_t *f,
                                      struct sockaddr *thirdp_addr) {
     pcp_flow_t *fiter;
@@ -634,6 +670,10 @@ pcp_errno pcp_flow_set_3rd_party_opt(pcp_flow_t *f,
                     "THIRD_PARTY must name a host other than the client.");
             return PCP_ERR_BAD_ARGS;
         }
+    }
+
+    if (mapped_on_natpmp(f, "THIRD_PARTY")) {
+        return PCP_ERR_UNSUP_VERSION;
     }
 
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
@@ -699,6 +739,10 @@ pcp_errno pcp_flow_set_filter_opt(pcp_flow_t *f, struct sockaddr *filter_ip,
         return PCP_ERR_BAD_ARGS;
     }
 
+    if (mapped_on_natpmp(f, "FILTER")) {
+        return PCP_ERR_UNSUP_VERSION;
+    }
+
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
         fiter->filter_option_present = 1;
         fiter->filter_ip = wire_ip;
@@ -723,6 +767,10 @@ pcp_errno pcp_flow_set_prefer_failure_opt(pcp_flow_t *f) {
         PCP_LOG(PCP_LOGLVL_PERR, "%s",
                 "PREFER_FAILURE needs a suggested external port.");
         return PCP_ERR_BAD_ARGS;
+    }
+
+    if (mapped_on_natpmp(f, "PREFER_FAILURE")) {
+        return PCP_ERR_UNSUP_VERSION;
     }
 
     for (fiter = f; fiter != NULL; fiter = fiter->next_child) {
