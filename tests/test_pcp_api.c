@@ -73,6 +73,115 @@ static int confirm_echo(pcp_flow_t *f) {
     return pcp_flow_filters_confirmed(f, &msg);
 }
 
+#ifdef PCP_EXPERIMENTAL
+/* what the application does once the request has `room` octets left */
+typedef enum { ADD, ADD_TWO, REPLACE, CLEAR } room_action_e;
+
+/* FILTER options when other options leave little room. A FILTER option is 24
+ * octets. `held`: the filters the server accepted before. `filters`: the
+ * FILTER options of the request, -1 when the request is not built. */
+static const struct filter_room {
+    const char *name;
+    uint32_t room;
+    int held;
+    room_action_e action;
+    int filters;
+    int first_prefix;
+} filter_rooms[] = {
+    {"first_none_fits", 16, 0, ADD, -1, -1},
+    {"first_one_fits", 32, 0, ADD, 1, 128},
+    {"first_two_one_fits", 32, 0, ADD_TWO, 1, 128},
+    {"held_new_not_fit", 16, 1, ADD, 0, -1},
+    /* the FILTER that removes the server's filters is written first; the
+     * METADATA option that then has no room is left out, which makes room
+     * for the new filter here, but not in the next row */
+    {"replace_no_room", 16, 1, REPLACE, 2, 0},
+    {"replace_room_for_one", 32, 1, REPLACE, -1, -1},
+    {"replace_room_for_two", 48, 1, REPLACE, 2, 0},
+    {"clear_no_room", 16, 1, CLEAR, 1, 0},
+    {"clear_room_for_one", 32, 1, CLEAR, 1, 0},
+};
+
+/* METADATA options that fill the request of f up to `room` octets */
+static void fill_request(pcp_flow_t *f, uint32_t room) {
+    static uint32_t md_id;
+    char val[MD_VAL_MAX_LEN];
+
+    memset(val, 'm', sizeof(val));
+    TEST(count_options(f, PCP_OPTION_FILTER, NULL) >= 0);
+    while (PCP_MAX_LEN - f->pcp_msg_len > room) {
+        uint32_t over = PCP_MAX_LEN - f->pcp_msg_len - room;
+        /* an option is 8 octets and its value */
+        size_t len = over >= 8 + sizeof(val) ? sizeof(val) : over - 8;
+
+        pcp_flow_add_md(f, ++md_id, val, len);
+        TEST(count_options(f, PCP_OPTION_FILTER, NULL) >= 0);
+    }
+    TEST(PCP_MAX_LEN - f->pcp_msg_len == room);
+}
+
+static void test_filter_room(pcp_ctx_t *ctx) {
+    size_t i;
+
+    for (i = 0; i < sizeof(filter_rooms) / sizeof(filter_rooms[0]); i++) {
+        const struct filter_room *r = &filter_rooms[i];
+        pcp_flow_t *f;
+        char addr[32];
+        int n, first_prefix;
+
+        TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%d", 1300 + (int)i) <
+             (int)sizeof(addr));
+        TEST((f = pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL, IPPROTO_TCP,
+                               100, NULL)) != NULL);
+        if (r->held) {
+            TEST(pcp_flow_set_filter_opt(f, Sock_pton("10.5.0.1:80"), 32) ==
+                 PCP_ERR_SUCCESS);
+            TEST(count_options(f, PCP_OPTION_FILTER, NULL) == 1);
+            TEST(confirm_echo(f));
+        }
+        fill_request(f, r->room);
+
+        switch (r->action) {
+        case ADD_TWO:
+            TEST(pcp_flow_set_filter_opt(f, Sock_pton("10.5.0.3:80"), 32) ==
+                 PCP_ERR_SUCCESS);
+            /* fall through */
+        case ADD:
+            TEST(pcp_flow_set_filter_opt(f, Sock_pton("10.5.0.2:80"), 32) ==
+                 PCP_ERR_SUCCESS);
+            break;
+        case REPLACE:
+            TEST(pcp_flow_set_filter_mode(f, PCP_FILTER_MODE_ONE) ==
+                 PCP_ERR_SUCCESS);
+            TEST(pcp_flow_set_filter_opt(f, Sock_pton("10.5.0.2:80"), 32) ==
+                 PCP_ERR_SUCCESS);
+            break;
+        case CLEAR:
+            pcp_flow_clear_filter_opts(f);
+            break;
+        }
+
+        n = count_options(f, PCP_OPTION_FILTER, &first_prefix);
+        if (n != r->filters || first_prefix != r->first_prefix) {
+            printf("filter room '%s': %d FILTER options, first prefix %d\n",
+                   r->name, n, first_prefix);
+        }
+        TEST(n == r->filters);
+        TEST(first_prefix == r->first_prefix);
+        if (r->action == ADD_TWO) {
+            /* the second filter goes in the next request */
+            TEST(confirm_echo(f));
+            TEST(count_options(f, PCP_OPTION_FILTER, NULL) == 1);
+        }
+        if (r->held && r->action == ADD) {
+            /* the server keeps its filter; the new one is not sent */
+            TEST(pcp_flow_filters_accepted(f) == 1);
+            TEST(!pcp_flow_filters_pending(f));
+        }
+    }
+}
+#endif
+
 int main(void) {
     pcp_flow_t *f1, *f2;
     pcp_ctx_t *ctx;
@@ -681,6 +790,41 @@ int main(void) {
         TEST(confirm_echo(f7));
         TEST(f7->filter_reset == 0);
     }
+
+    // a MAP request with no other option holds 43 FILTER options; one more
+    // goes in the next request
+    {
+        pcp_flow_t *f8;
+        int i;
+        char addr[32];
+        const int fit =
+            (int)((PCP_MAX_LEN - sizeof(pcp_request_t) - sizeof(pcp_map_v2_t)) /
+                  sizeof(pcp_filter_option_t));
+
+        TEST(fit == 43);
+        TEST((f8 = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1241"), NULL, NULL,
+                                IPPROTO_TCP, 100, NULL)) != NULL);
+        for (i = 0; i < fit; i++) {
+            TEST(snprintf(addr, sizeof(addr), "10.6.0.%d:80", i) <
+                 (int)sizeof(addr));
+            TEST(pcp_flow_set_filter_opt(f8, Sock_pton(addr), 32) ==
+                 PCP_ERR_SUCCESS);
+        }
+        TEST(count_options(f8, PCP_OPTION_FILTER, NULL) == fit);
+        TEST(pcp_flow_set_filter_opt(f8, Sock_pton("10.6.1.0:80"), 32) ==
+             PCP_ERR_SUCCESS);
+        TEST(count_options(f8, PCP_OPTION_FILTER, NULL) == fit);
+        TEST(confirm_echo(f8));
+        TEST(pcp_flow_filters_accepted(f8) == fit);
+        TEST(count_options(f8, PCP_OPTION_FILTER, NULL) == 1);
+        TEST(confirm_echo(f8));
+        TEST(pcp_flow_filters_accepted(f8) == fit + 1);
+        TEST(!pcp_flow_filters_pending(f8));
+    }
+
+#ifdef PCP_EXPERIMENTAL
+    test_filter_room(ctx);
+#endif
 
     // at the largest limit the count of filters cannot wrap: the next
     // filter is refused
