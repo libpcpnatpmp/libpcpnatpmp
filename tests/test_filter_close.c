@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include "pcpnatpmp.h"
 
@@ -54,7 +55,8 @@ static uint32_t last_lifetime(void) {
 
 int main(void) {
     pcp_socket_vt_t vt = default_socket_vt;
-    struct sockaddr_storage src, filter;
+    struct sockaddr_storage src, filter, server;
+    int idle;
     pcp_ctx_t *ctx;
     pcp_flow_t *flow;
     struct timeval tout = {0, 0};
@@ -64,8 +66,14 @@ int main(void) {
     vt.sock_sendto = recording_sendto;
     ctx = pcp_init(DISABLE_AUTODISCOVERY, &vt);
     TEST(ctx != NULL);
-    /* no server listens there: the requests are only sent */
-    TEST(pcp_add_server(ctx, Sock_pton("127.0.0.1:5399"), 2) >= 0);
+    /* a socket holds the server's port and never answers: the requests are
+     * only sent, and no ICMP Port Unreachable stops the server */
+    idle = socket(AF_INET, SOCK_DGRAM, 0);
+    TEST(idle >= 0);
+    TEST(sock_pton("127.0.0.1:5399", (struct sockaddr *)&server) == 0);
+    TEST(bind(idle, (struct sockaddr *)&server, sizeof(struct sockaddr_in)) ==
+         0);
+    TEST(pcp_add_server(ctx, (struct sockaddr *)&server, 2) >= 0);
 
     TEST(sock_pton("127.0.0.1:4000", (struct sockaddr *)&src) == 0);
     flow = pcp_new_flow(ctx, (struct sockaddr *)&src, NULL, NULL, IPPROTO_UDP,
@@ -88,6 +96,7 @@ int main(void) {
 
     pcp_delete_flow(flow);
     pcp_terminate(ctx, 0);
+    TEST(close(idle) == 0);
     printf("test_filter_close: OK\n");
     return 0;
 }

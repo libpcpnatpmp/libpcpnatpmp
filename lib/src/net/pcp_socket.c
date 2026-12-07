@@ -46,6 +46,9 @@
 #ifndef PCP_SOCKET_IS_VOIDPTR
 #include <errno.h>
 #include <fcntl.h>
+#ifdef __linux__
+#include <linux/errqueue.h>
+#endif
 #include <net/if.h>
 #include <unistd.h>
 #endif // PCP_SOCKET_IS_VOIDPTR
@@ -331,6 +334,22 @@ static PCP_SOCKET pcp_socket_create_impl(int domain, int type, int protocol) {
                     "Unable to set IP_PKTINFO option for socket.");
         }
 #endif // IP_PKTINFO
+#if defined(__linux__) && defined(IP_RECVERR)
+        // without it an unconnected socket is not told of an ICMP error
+        if (setsockopt(s, IPPROTO_IP, IP_RECVERR, (char *)&optval,
+                       sizeof(optval)) < 0) {
+            PCP_LOG(PCP_LOGLVL_ERR, "%s",
+                    "Unable to set IP_RECVERR option for socket.");
+        }
+#endif // __linux__ && IP_RECVERR
+#if defined(__linux__) && defined(IPV6_RECVERR)
+        if (domain == AF_INET6 &&
+            setsockopt(s, IPPROTO_IPV6, IPV6_RECVERR, (char *)&optval,
+                       sizeof(optval)) < 0) {
+            PCP_LOG(PCP_LOGLVL_ERR, "%s",
+                    "Unable to set IPV6_RECVERR option for socket.");
+        }
+#endif // __linux__ && IPV6_RECVERR
 #ifdef IPV6_RECVPKTINFO
         if (domain == AF_INET6) {
             if (setsockopt(s, IPPROTO_IPV6, IPV6_RECVPKTINFO, (char *)&optval,
@@ -632,6 +651,39 @@ static ssize_t pcp_socket_recvfrom_impl(PCP_SOCKET sock, void *buf, size_t len,
 
     // Receive message with IP_PKTINFO
     ret = recvmsg(sock, &msg, 0);
+#if defined(__linux__) && defined(IP_RECVERR)
+    if (ret < 0) {
+        int err = errno;
+
+        // An ICMP error is on the error queue, with the address the
+        // request went to. It is taken off, or the socket stays readable.
+        // recvmsg() can give EWOULDBLOCK with an error there: a send in
+        // between took the socket's error.
+        msg.msg_namelen = addrlen ? *addrlen : 0;
+        msg.msg_controllen = sizeof(control_buf);
+        if (recvmsg(sock, &msg, MSG_ERRQUEUE) >= 0) {
+            for (cmsg = CMSG_FIRSTHDR(&msg); cmsg != NULL;
+                 cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+                // an IPv6 socket gives IPV6_RECVERR for an IPv4 error too
+                if ((cmsg->cmsg_level == IPPROTO_IP &&
+                     cmsg->cmsg_type == IP_RECVERR) ||
+                    (cmsg->cmsg_level == IPPROTO_IPV6 &&
+                     cmsg->cmsg_type == IPV6_RECVERR)) {
+                    struct sock_extended_err *ee =
+                        (struct sock_extended_err *)PCP_CMSG_DATA(cmsg);
+
+                    if (ee->ee_errno == ECONNREFUSED) {
+                        if (addrlen) {
+                            *addrlen = msg.msg_namelen;
+                        }
+                        return PCP_ERR_CONN_REFUSED;
+                    }
+                }
+            }
+        }
+        errno = err;
+    }
+#endif // __linux__ && IP_RECVERR
 
 #else // WIN32
     WSAMSG msg;
@@ -663,7 +715,20 @@ static ssize_t pcp_socket_recvfrom_impl(PCP_SOCKET sock, void *buf, size_t len,
     }
 
     DWORD bytesReceived;
+    if (src_addr) {
+        src_addr->sa_family = AF_UNSPEC;
+    }
     if (WSARecvMsg(sock, &msg, &bytesReceived, NULL, NULL) == SOCKET_ERROR) {
+        // An earlier request got ICMP Port Unreachable. Windows can give
+        // the address it went to; without it, the error is not used.
+        if (WSAGetLastError() == WSAECONNRESET && src_addr &&
+            (src_addr->sa_family == AF_INET ||
+             src_addr->sa_family == AF_INET6)) {
+            if (addrlen) {
+                *addrlen = msg.namelen;
+            }
+            return PCP_ERR_CONN_REFUSED;
+        }
         ret = -1;
     } else {
 #ifdef _WIN32
@@ -758,6 +823,15 @@ static ssize_t pcp_socket_sendto_impl(PCP_SOCKET sock, const void *buf,
         msg.msg_name = (void *)dest_addr;
         msg.msg_namelen = addrlen;
         ret = sendmsg(sock, &msg, flags);
+#if defined(__linux__) && defined(IP_RECVERR)
+        // With IP_RECVERR a send fails once with the ICMP error of an
+        // earlier request, of any kind and to any destination. The error
+        // stays on the error queue, for pcp_socket_recvfrom_impl(). An
+        // error of this send comes again.
+        if (ret < 0) {
+            ret = sendmsg(sock, &msg, flags);
+        }
+#endif // __linux__ && IP_RECVERR
 #else  // WIN32
         WSABUF wsaBuf;
         wsaBuf.buf = (void *)buf;

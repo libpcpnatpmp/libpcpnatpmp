@@ -134,6 +134,7 @@ static pcp_server_state_e handle_wait_io_timeout(pcp_server_t *s);
 static pcp_server_state_e handle_server_set_not_working(pcp_server_t *s);
 static pcp_server_state_e handle_server_not_working(pcp_server_t *s);
 static pcp_server_state_e handle_server_reping(pcp_server_t *s);
+static pcp_server_state_e handle_server_unreachable(pcp_server_t *s);
 static pcp_server_state_e pcp_terminate_server(pcp_server_t *s);
 static pcp_server_state_e log_unexepected_state_event(pcp_server_t *s);
 static pcp_server_state_e ignore_events(pcp_server_t *s);
@@ -240,7 +241,8 @@ static const char *dbg_get_state_name(pcp_flow_state_e s) {
 
 static const char *dbg_get_sevent_name(pcp_event_e ev) {
     static const char *sevent_names[] = {"pcpe_any", "pcpe_timeout",
-                                         "pcpe_io_event", "pcpe_terminate"};
+                                         "pcpe_io_event", "pcpe_unreachable",
+                                         "pcpe_terminate"};
 
     assert((int)ev < sizeof(sevent_names) / sizeof(sevent_names[0]));
 
@@ -439,7 +441,9 @@ static pcp_errno read_msg(pcp_ctx_t *ctx, pcp_recv_msg_t *msg) {
 #ifdef PCP_ANNOUNCE_LISTENER
         size_t i;
 
-        for (i = 0; ret < 0 && i < ctx->pcp_db.pcp_servers_length; i++) {
+        for (i = 0; ret < 0 && ret != PCP_ERR_CONN_REFUSED &&
+                    i < ctx->pcp_db.pcp_servers_length;
+             i++) {
             pcp_server_t *s = ctx->pcp_db.pcp_servers + i;
 
             if (s->announce_listening) {
@@ -1704,6 +1708,20 @@ static pcp_server_state_e pcp_terminate_server(pcp_server_t *s) {
     return pss_allocated;
 }
 
+// RFC 6886 sections 3.1 and 3.8: nothing listens on the server's port.
+// A server that has answered keeps its timeouts: it can be in a restart.
+static pcp_server_state_e handle_server_unreachable(pcp_server_t *s) {
+    if (s->server_state != pss_wait_ping_resp || s->last_response) {
+        return s->server_state;
+    }
+
+    PCP_LOG(PCP_LOGLVL_WARN, "%s %s answered with ICMP Port Unreachable.",
+            pcp_server_kind(s), s->pcp_server_paddr);
+
+    pcp_gettime(&s->next_timeout);
+    return pss_set_not_working;
+}
+
 static pcp_server_state_e ignore_events(pcp_server_t *s) {
     s->next_timeout.tv_sec = 0;
     s->next_timeout.tv_usec = 0;
@@ -1736,6 +1754,8 @@ typedef struct pcp_server_state_machine {
 pcp_server_state_machine_t server_sm[] = {
     {pss_any, pcpe_terminate, pcp_terminate_server},
     // -> allocated
+    {pss_any, pcpe_unreachable, handle_server_unreachable},
+    // -> set_not_working | no change
     {pss_ping, pcpe_any, handle_server_ping},
     // -> wait_ping_resp | set_not_working
     {pss_wait_ping_resp, pcpe_timeout, handle_wait_ping_resp_timeout},
@@ -1858,6 +1878,7 @@ static int hserver_iter(pcp_server_t *s, void *data) {
 
 int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
     pcp_recv_msg_t *msg;
+    pcp_errno read_res;
     struct timeval tmp_timeout = {0, 0};
 
     if (!ctx) {
@@ -1872,7 +1893,8 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
 
     memset(msg, 1, sizeof(*msg));
 
-    if (read_msg(ctx, msg) == PCP_ERR_SUCCESS) {
+    read_res = read_msg(ctx, msg);
+    if (read_res == PCP_ERR_SUCCESS) {
         struct in6_addr ip6;
         uint16_t port;
         uint32_t scope_id;
@@ -1931,6 +1953,20 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
             }
 
             // process pcpe_io_event for server
+            hserver_iter(s, &param);
+        }
+    } else if (read_res == PCP_ERR_CONN_REFUSED) {
+        // rcvd_from_addr is where the refused request went
+        struct in6_addr ip6;
+        uint16_t port;
+        uint32_t scope_id;
+        pcp_server_t *s;
+        struct hserver_iter_data param = {NULL, pcpe_unreachable};
+
+        pcp_fill_in6_addr(&ip6, &port, &scope_id,
+                          (struct sockaddr *)&msg->rcvd_from_addr);
+        s = get_pcp_server_by_ip(ctx, &ip6, scope_id);
+        if (s && port == s->pcp_port) {
             hserver_iter(s, &param);
         }
     }

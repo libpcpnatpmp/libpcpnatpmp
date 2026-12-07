@@ -67,6 +67,7 @@ typedef enum {
     pcpe_any,
     pcpe_timeout,
     pcpe_io_event,
+    pcpe_unreachable,
     pcpe_terminate
 } pcp_event_e;
 

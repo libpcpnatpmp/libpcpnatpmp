@@ -347,35 +347,50 @@ static void print_failure_reason(pcp_flow_t *f) {
     free(info);
 }
 
-static int check_flow_info(pcp_flow_t *f) {
+// Exit status of the best result of the servers of f: 0 succeeded, then
+// 3 short lifetime error, then 4 failed; 2 if no server has finished.
+static int best_exit_status(pcp_flow_t *f) {
     size_t cnt = 0;
-    pcp_flow_info_t *info_buf = NULL;
-    pcp_flow_info_t *ret = pcp_flow_get_info(f, &cnt);
-    int ret_val = 2;
-    info_buf = ret;
-    for (; cnt > 0; cnt--, ret++) {
-        switch (ret->result) {
-        case pcp_state_succeeded:
-            printf("\nFlow signaling succeeded.\n");
-            ret_val = 0;
-            break;
-        case pcp_state_short_lifetime_error:
-            printf("\nFlow signaling failed. Short lifetime error received.\n");
-            ret_val = 3;
-            break;
-        case pcp_state_failed:
-            printf("\nFlow signaling failed.\n");
-            print_failure_reason(f);
-            ret_val = 4;
-            break;
-        default:
+    pcp_flow_info_t *info = pcp_flow_get_info(f, &cnt);
+    int status = 2;
+    size_t i;
+
+    for (i = 0; (info != NULL) && (i < cnt); i++) {
+        int s;
+
+        if (info[i].result == pcp_state_succeeded) {
+            s = 0;
+        } else if (info[i].result == pcp_state_short_lifetime_error) {
+            s = 3;
+        } else if (info[i].result == pcp_state_failed) {
+            s = 4;
+        } else {
             continue;
         }
-        break;
+        if ((status == 2) || (s < status)) {
+            status = s;
+        }
     }
+    free(info);
+    return status;
+}
 
-    if (info_buf) {
-        free(info_buf);
+static int check_flow_info(pcp_flow_t *f) {
+    int ret_val = best_exit_status(f);
+
+    switch (ret_val) {
+    case 0:
+        printf("\nFlow signaling succeeded.\n");
+        break;
+    case 3:
+        printf("\nFlow signaling failed. Short lifetime error received.\n");
+        break;
+    case 4:
+        printf("\nFlow signaling failed.\n");
+        print_failure_reason(f);
+        break;
+    default:
+        break;
     }
 
     return ret_val;
@@ -735,11 +750,6 @@ static void check_protocols(struct pcp_params *p) {
 // Exit status of a flow whose wait ended in state: 0 succeeded, 2 timed out,
 // 3 short lifetime error, 4 failed.
 static int flow_exit_status(pcp_flow_t *f, pcp_fstate_e state) {
-    size_t cnt = 0;
-    pcp_flow_info_t *info;
-    int status = 2;
-    size_t i;
-
     switch (state) {
     case pcp_state_processing:
         return 2;
@@ -752,22 +762,7 @@ static int flow_exit_status(pcp_flow_t *f, pcp_fstate_e state) {
     default:
         break;
     }
-    // a partial result: the first server that has finished decides
-    info = pcp_flow_get_info(f, &cnt);
-    for (i = 0; (info != NULL) && (i < cnt); i++) {
-        if (info[i].result == pcp_state_succeeded) {
-            status = 0;
-        } else if (info[i].result == pcp_state_short_lifetime_error) {
-            status = 3;
-        } else if (info[i].result == pcp_state_failed) {
-            status = 4;
-        } else {
-            continue;
-        }
-        break;
-    }
-    free(info);
-    return status;
+    return best_exit_status(f);
 }
 
 static long long now_ms(void) {

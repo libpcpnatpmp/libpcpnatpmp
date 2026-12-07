@@ -98,6 +98,7 @@ TESTS = tests/test_flow_notify \
         tests/test_epoch_check \
         tests/test_response_validation \
         tests/test_filter_close \
+        tests/test_port_unreachable \
         tests/test_prefer_failure_response \
         tests/test_third_party_response \
         tests/test_natpmp_one_at_a_time \

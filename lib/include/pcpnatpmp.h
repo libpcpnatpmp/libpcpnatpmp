@@ -80,7 +80,8 @@ typedef enum {
     PCP_ERR_TIMEOUT = -11,
     PCP_ERR_NOT_FOUND = -12,
     PCP_ERR_WOULDBLOCK = -13,
-    PCP_ERR_ADDRINUSE = -14
+    PCP_ERR_ADDRINUSE = -14,
+    PCP_ERR_CONN_REFUSED = -15
 } pcp_errno;
 
 /* DEBUG levels */
