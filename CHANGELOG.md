@@ -22,6 +22,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcpnatpmpc` sends one mapping per `-i` when `-i` is given several times, up to 64 per run, and exits with the worst of their results.
 - `pcpnatpmpc -i address:first-last` maps every port in the range, such as `-i :27015-27030`.
 - `pcpnatpmpc -t -u` maps each port for both TCP and UDP, one mapping per protocol.
+- `PCP_ERR_CONN_REFUSED`: what the receive function of the socket table returns for an ICMP Port Unreachable, with the address the refused request went to (Linux; Windows when it gives the address).
 
 ### Fixed
 
