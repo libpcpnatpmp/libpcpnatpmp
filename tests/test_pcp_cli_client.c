@@ -301,10 +301,11 @@ static void test_protocol_values(void) {
                      config.server_port);
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        char *argv[] = {"pcpnatpmpc", "-d",
-                        "-s",         server_arg,
-                        "-i",         (char *)cases[i].internal,
-                        "-n",         (char *)cases[i].protocol};
+        char *argv[] = {"pcpnatpmpc", "-d", "-s", server_arg, "-i",
+                        (char *)cases[i].internal, "-n",
+                        (char *)cases[i].protocol,
+                        // the longest timeout, in a wait that runs
+                        "-T", "2147483"};
         cli_run_result_t result;
 
         if (strcmp(cases[i].protocol, "udp") == 0 &&

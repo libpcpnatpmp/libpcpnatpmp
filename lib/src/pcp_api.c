@@ -274,7 +274,7 @@ pcp_fstate_e pcp_wait(pcp_flow_t *flow, int timeout, int exit_on_partial_res) {
 
     // a wait sleeps in select(), in real time, so its end is real time too
     gettimeofday(&tout_end, NULL);
-    tout_end.tv_usec += (timeout * 1000) % 1000000;
+    tout_end.tv_usec += (timeout % 1000) * 1000;
     tout_end.tv_sec += tout_end.tv_usec / 1000000;
     tout_end.tv_usec = tout_end.tv_usec % 1000000;
     tout_end.tv_sec += timeout / 1000;
