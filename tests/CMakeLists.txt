@@ -137,6 +137,11 @@ set (TEST_SERVER_RESTART_SOURCES
 )
 add_executable (test_server_restart ${TEST_SERVER_RESTART_SOURCES})
 add_executable (test_sock_ntop test_sock_ntop.c)
+set (TEST_SERVERS_INFO_SOURCES
+    test_servers_info.c
+    ${TEST_PCP_SERVER_HELPER_SOURCES}
+)
+add_executable (test_servers_info ${TEST_SERVERS_INFO_SOURCES})
 set (TEST_VERSION_NEGOTIATION_SOURCES
     test_version_negotiation.c
     ${TEST_PCP_SERVER_HELPER_SOURCES}
@@ -173,6 +178,7 @@ target_link_libraries (test_lifetime_cap pcpnatpmp)
 target_link_libraries (test_short_error_wait pcpnatpmp)
 target_link_libraries (test_server_restart pcpnatpmp Threads::Threads)
 target_link_libraries (test_sock_ntop pcpnatpmp)
+target_link_libraries (test_servers_info pcpnatpmp)
 target_link_libraries (test_version_negotiation pcpnatpmp)
 
 target_compile_definitions (test_pcp_cli_client PRIVATE
@@ -216,6 +222,7 @@ register_pcp_test (test_short_error_wait)
 register_pcp_test (test_server_restart)
 register_pcp_test (test_sock_ntop)
 register_pcp_test (test_third_party_response)
+register_pcp_test (test_servers_info)
 register_pcp_test (test_version_negotiation)
 
 if (NOT WIN32)

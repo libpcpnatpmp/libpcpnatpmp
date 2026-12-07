@@ -33,6 +33,7 @@ check_PROGRAMS = test_server_restart \
                  test_error_lifetime \
                  test_lifetime_cap \
                  test_short_error_wait \
+                 test_servers_info \
                  test_multicast_announce \
                  test_filter_close
 
@@ -182,3 +183,7 @@ test_lifetime_cap_LDFLAGS = -static
 test_short_error_wait_SOURCES = test_short_error_wait.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_short_error_wait_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_short_error_wait_LDFLAGS = -static
+
+test_servers_info_SOURCES = test_servers_info.c $(TEST_PCP_SERVER_HELPER_SOURCES)
+test_servers_info_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_servers_info_LDFLAGS = -static

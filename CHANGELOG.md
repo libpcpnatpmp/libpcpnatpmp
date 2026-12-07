@@ -22,6 +22,8 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcpnatpmpc` sends one mapping per `-i` when `-i` is given several times, up to 64 per run, and exits with the worst of their results.
 - `pcpnatpmpc -i address:first-last` maps every port in the range, such as `-i :27015-27030`.
 - `pcpnatpmpc -t -u` maps each port for both TCP and UDP, one mapping per protocol.
+- `pcpnatpmpc --list-servers`: shows the PCP and NAT-PMP servers the client finds, with the protocol version each speaks, whether it answers, and its epoch, without creating a mapping.
+- `pcp_get_servers_info()` and `pcp_probe_servers()`: list the servers a context knows with their version, state and epoch, and ask servers without flows for them with an ANNOUNCE request. New functions only, so the ABI stays compatible.
 
 ### Fixed
 

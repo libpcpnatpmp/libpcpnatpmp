@@ -94,6 +94,7 @@ TESTS = tests/test_flow_notify \
         tests/test_short_error_wait \
         tests/test_result_codes \
         tests/test_natpmp_result_codes \
+        tests/test_servers_info \
         tests/test_multicast_announce \
         tests/test_epoch_check \
         tests/test_response_validation \

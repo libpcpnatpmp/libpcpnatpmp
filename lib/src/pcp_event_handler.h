@@ -123,4 +123,10 @@ pcp_errno run_server_state_machine(pcp_server_t *s, pcp_event_e event);
 
 void pcp_fd_change_notify(pcp_server_t *s, int added);
 
+struct flow_key_data;
+
+// Fills kd with the key of the ANNOUNCE request the client sends a server
+// for itself, not for a mapping: an epoch check or a pcp_probe_servers() ping.
+void pcp_server_announce_key(const pcp_server_t *s, struct flow_key_data *kd);
+
 #endif /* PCP_EVENT_HANDLER_H_ */
