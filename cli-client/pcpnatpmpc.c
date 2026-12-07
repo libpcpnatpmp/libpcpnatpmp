@@ -187,8 +187,10 @@ typedef pcp_deviceid_option_t pcp_app_deviceid_t;
                  "option will cause sending a PEER operation.")                \
     OPTION(SHORT(e), ext, "external", REQARG,                                  \
            TABS1 "Suggested external address[:port] of the flow.")             \
-    OPTION(SHORT(t), tcp, "tcp", NOARG, TABS2 "Set flow's protocol to TCP.")   \
-    OPTION(SHORT(u), udp, "udp", NOARG, TABS2 "Set flow's protocol to UDP.")   \
+    OPTION(SHORT(t), tcp, "tcp", NOARG,                                        \
+           TABS2 "Set flow's protocol to TCP. With -u, map both.")             \
+    OPTION(SHORT(u), udp, "udp", NOARG,                                        \
+           TABS2 "Set flow's protocol to UDP. With -t, map both.")             \
     OPTION(SHORT(n), prot, "protocol", REQARG,                                 \
            TABS1 "Set flow's protocol by protocol number.")                    \
     OPTION(SHORT(l), lifetime, "lifetime", REQARG,                             \
@@ -249,7 +251,8 @@ typedef pcp_deviceid_option_t pcp_app_deviceid_t;
     HELP_MSG("Several mappings:")                                              \
     HELP_MSG(" Repeat -i to send one MAP per internal address, up to 64.")     \
     HELP_MSG(" -i address:first-last sends one MAP per port in the range.")    \
-    HELP_MSG(" The exit status is then the highest of the flows' statuses.")
+    HELP_MSG(" The exit status is then the highest of the flows' statuses.")   \
+    HELP_MSG(" -t -u sends a TCP and a UDP MAP for each address and port.")
 
 #define STRUCT_OPTION(a, b, c, d, e) {c, d, 0, 0},
 #define ARG_IGNORE(a)
@@ -505,6 +508,14 @@ struct pcp_params {
     size_t int_addr_count;
     pcp_flow_t *flows[MAX_INTERNAL];
     size_t flow_count;
+    size_t int_addr_next;
+
+    // -t -u: the protocols each -i is mapped for
+    uint8_t want_tcp;
+    uint8_t want_udp;
+    uint8_t protocol_by_number;
+    uint8_t protocols[2];
+    size_t protocol_count;
 };
 
 static void parse_params(struct pcp_params *p, int argc, char *argv[]);
@@ -684,11 +695,41 @@ static void check_internal_addrs(struct pcp_params *p) {
 // has its flow.
 static int next_internal_addr(struct pcp_params *p,
                               struct sockaddr_storage *source_ip) {
-    if (p->flow_count >= p->int_addr_count) {
+    if (++p->int_addr_next >= p->int_addr_count) {
         return 0;
     }
-    *source_ip = p->int_sas[p->flow_count];
+    *source_ip = p->int_sas[p->int_addr_next];
     return 1;
+}
+
+// Sets p->protocols to the protocols every -i is mapped for: TCP and UDP
+// for -t -u, else the one the last of -t, -u and -n named, or the default.
+static void check_protocols(struct pcp_params *p) {
+    size_t addr_count = p->int_addr_count > 0 ? p->int_addr_count : 1;
+
+    if (!(p->want_tcp && p->want_udp)) {
+        p->protocols[0] = p->opt_protocol;
+        p->protocol_count = 1;
+        return;
+    }
+    if (p->protocol_by_number) {
+        (void)fprintf(stderr, "-t -u maps both TCP and UDP; leave out -n.\n");
+        exit(1);
+    }
+    if (p->peer_addr) {
+        (void)fprintf(stderr, "PEER (-p) takes one protocol: use -t or -u.\n");
+        exit(1);
+    }
+    if (addr_count * 2 > MAX_INTERNAL) {
+        (void)fprintf(stderr,
+                      "-t -u maps each port twice; that makes more than %d "
+                      "mappings.\n",
+                      MAX_INTERNAL);
+        exit(1);
+    }
+    p->protocols[0] = IPPROTO_TCP;
+    p->protocols[1] = IPPROTO_UDP;
+    p->protocol_count = 2;
 }
 
 // Exit status of a flow whose wait ended in state: 0 succeeded, 2 timed out,
@@ -811,6 +852,7 @@ int main(int argc, char *argv[]) {
         exit(1);
     }
     check_internal_addrs(&p);
+    check_protocols(&p);
 
     if ((p.peer_addr) &&
         (0 != sock_pton(p.peer_addr, (struct sockaddr *)&destination_ip))) {
@@ -873,13 +915,19 @@ int main(int argc, char *argv[]) {
     }
 
     if (p.has_mappeer_data) {
-        do { // once per -i
-            flow = create_flow(&p, (struct sockaddr *)&source_ip,
-                               (struct sockaddr *)&destination_ip,
-                               p.ext_addr ? (struct sockaddr *)&ext_ip : NULL,
-                               (struct sockaddr *)&filter_ip,
-                               (struct sockaddr *)&thirdparty_ip);
-            p.flows[p.flow_count++] = flow;
+        do { // once per -i, and per protocol of -t -u
+            size_t k;
+
+            for (k = 0; k < p.protocol_count; k++) {
+                p.opt_protocol = p.protocols[k];
+                flow =
+                    create_flow(&p, (struct sockaddr *)&source_ip,
+                                (struct sockaddr *)&destination_ip,
+                                p.ext_addr ? (struct sockaddr *)&ext_ip : NULL,
+                                (struct sockaddr *)&filter_ip,
+                                (struct sockaddr *)&thirdparty_ip);
+                p.flows[p.flow_count++] = flow;
+            }
         } while (next_internal_addr(&p, &source_ip));
 
 #ifdef PCP_SADSCP
@@ -1081,16 +1129,19 @@ static inline void parse_opt_ext(struct pcp_params *p) {
 
 static inline void parse_opt_tcp(struct pcp_params *p) {
     p->opt_protocol = IPPROTO_TCP;
+    p->want_tcp = 1;
     p->has_mappeer_data = 1;
 }
 
 static inline void parse_opt_udp(struct pcp_params *p) {
     p->opt_protocol = IPPROTO_UDP;
+    p->want_udp = 1;
     p->has_mappeer_data = 1;
 }
 
 static inline void parse_opt_prot(struct pcp_params *p) {
     p->opt_protocol = atoi(optarg);
+    p->protocol_by_number = 1;
     p->has_mappeer_data = 1;
 }
 
