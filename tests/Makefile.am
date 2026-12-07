@@ -27,6 +27,7 @@ check_PROGRAMS = test_server_restart \
                  test_pcp_cli_nonce \
                  test_sock_ntop \
                  test_pcp_logger \
+                 test_link_local_server \
                  test_pcp_msg \
                  test_server_reping \
                  test_error_lifetime \
@@ -78,6 +79,10 @@ test_server_restart_LDFLAGS = -static
 test_version_negotiation_SOURCES = test_version_negotiation.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_version_negotiation_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_version_negotiation_LDFLAGS = -static
+
+test_link_local_server_SOURCES = test_link_local_server.c $(TEST_PCP_SERVER_HELPER_SOURCES)
+test_link_local_server_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_link_local_server_LDFLAGS = -static
 
 test_pcp_client_map_opcode_SOURCES = test_pcp_client_map_opcode.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_pcp_client_map_opcode_LDADD = $(top_builddir)/lib/libpcpnatpmp.la

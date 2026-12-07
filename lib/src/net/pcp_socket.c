@@ -46,13 +46,13 @@
 #ifndef PCP_SOCKET_IS_VOIDPTR
 #include <errno.h>
 #include <fcntl.h>
-#include <ifaddrs.h>
 #include <net/if.h>
 #include <unistd.h>
 #endif // PCP_SOCKET_IS_VOIDPTR
 #endif //! WIN32
 #include "pcpnatpmp.h"
 
+#include "findsaddr.h"
 #include "pcp_socket.h"
 #include "pcp_utils.h"
 #include "unp.h"
@@ -364,29 +364,6 @@ static PCP_SOCKET pcp_socket_create_impl(int domain, int type, int protocol) {
     return s;
 #endif
 }
-
-#ifndef PCP_SOCKET_IS_VOIDPTR
-#if !defined(WIN32)
-// Index of the interface that has the address `ip`, or 0.
-static unsigned interface_index_of(const struct in6_addr *ip) {
-    struct ifaddrs *list, *a;
-    unsigned index = 0;
-
-    if (getifaddrs(&list) != 0) {
-        return 0;
-    }
-    for (a = list; a != NULL && index == 0; a = a->ifa_next) {
-        if (a->ifa_addr != NULL && a->ifa_addr->sa_family == AF_INET6 &&
-            IN6_ARE_ADDR_EQUAL(&((struct sockaddr_in6 *)a->ifa_addr)->sin6_addr,
-                               ip)) {
-            index = if_nametoindex(a->ifa_name);
-        }
-    }
-    freeifaddrs(list);
-    return index;
-}
-#endif
-#endif
 
 #ifndef PCP_SOCKET_IS_VOIDPTR
 // Joining a group a second time, for another server on the same interface,

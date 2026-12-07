@@ -1898,7 +1898,9 @@ int pcp_pulse(pcp_ctx_t *ctx, struct timeval *next_timeout) {
                               (struct sockaddr *)&msg->rcvd_to_addr);
             if (IPV6_IS_ADDR_ANY(&msg->kd.src_ip)) {
                 memcpy(&msg->kd.src_ip, s->src_ip, sizeof(struct in6_addr));
-                msg->kd.scope_id = scope_id;
+                // a global source keeps no scope, as in its flow's key
+                msg->kd.scope_id =
+                    IN6_IS_ADDR_LINKLOCAL(&msg->kd.src_ip) ? scope_id : 0;
             }
             if (msg->recv_version < 2) {
                 memcpy(&msg->kd.nonce, &s->nonce, sizeof(struct pcp_nonce));
