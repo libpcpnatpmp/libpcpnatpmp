@@ -333,6 +333,36 @@ typedef struct pcp_flow_info {
 // needed.
 pcp_flow_info_t *pcp_flow_get_info(pcp_flow_t *f, size_t *info_count);
 
+typedef enum {
+    pcp_server_probing,    // nothing answered yet
+    pcp_server_working,    // answered; pcp_version and epoch are known
+    pcp_server_not_working // never answered, or speaks no common version
+} pcp_server_status_e;
+
+typedef struct pcp_server_info {
+    struct in6_addr ip; // an IPv4 server is IPv4-mapped
+    uint16_t port;      // network byte order
+    uint32_t scope_id;
+    uint8_t pcp_version; // version spoken with the server; 0 is NAT-PMP
+    pcp_server_status_e status;
+    uint8_t epoch_known; // 0 until the server's first answer
+    uint32_t epoch;      // the server's epoch now, from its last answer
+} pcp_server_info_t;
+
+// One entry per PCP server the context knows, from pcp_add_server() and
+// auto-discovery. Allocates the array by malloc; the caller frees it.
+// Returns NULL, with *info_count 0, when there is no server, and NULL with
+// *info_count the number of servers when the array cannot be allocated.
+pcp_server_info_t *pcp_get_servers_info(pcp_ctx_t *ctx, size_t *info_count);
+
+// A server is only contacted to send a flow, so one without flows stays
+// pcp_server_probing. This queues an ANNOUNCE request (RFC 6887, 14.1; for
+// NAT-PMP, the external address request) to every server not contacted
+// yet, also one with flows that pcp_pulse() did not send yet; pcp_pulse()
+// sends it and negotiates the version as for any flow. Returns how many
+// servers it queued a request for.
+int pcp_probe_servers(pcp_ctx_t *ctx);
+
 // callback function type - called when flow state has changed
 typedef void (*pcp_flow_change_notify)(pcp_flow_t *f, struct sockaddr *src_addr,
                                        struct sockaddr *ext_addr, pcp_fstate_e,

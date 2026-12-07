@@ -985,6 +985,127 @@ pcp_flow_info_t *pcp_flow_get_info(pcp_flow_t *f, size_t *info_count) {
     return info_buf;
 }
 
+struct servers_info_data {
+    pcp_server_info_t *info;
+    size_t count;
+};
+
+static int fill_server_info_iter(pcp_server_t *s, void *data) {
+    struct servers_info_data *d = (struct servers_info_data *)data;
+    pcp_server_info_t *info;
+
+    if (!d->info) {
+        // first pass: count only
+        ++d->count;
+        return 0;
+    }
+
+    info = d->info + d->count++;
+    memcpy(&info->ip, s->pcp_ip, sizeof(info->ip));
+    info->port = s->pcp_port;
+    info->scope_id = s->pcp_scope_id;
+    info->pcp_version = s->pcp_version;
+
+    switch (s->server_state) {
+    case pss_ping:
+    case pss_wait_ping_resp:
+    case pss_version_negotiation:
+        info->status = pcp_server_probing;
+        break;
+    case pss_allocated: // terminated: nothing more is sent to it
+    case pss_set_not_working:
+    case pss_not_working:
+        info->status = pcp_server_not_working;
+        break;
+    default:
+        info->status = pcp_server_working;
+        break;
+    }
+
+    // s->epoch is the epoch of the server's last answer, received at
+    // s->cepoch; the server's clock has run on since
+    if (s->epoch != ~0u) {
+        struct timeval now;
+
+        pcp_gettime(&now);
+        info->epoch_known = 1;
+        info->epoch = s->epoch + (uint32_t)(now.tv_sec - s->cepoch);
+    }
+    return 0;
+}
+
+pcp_server_info_t *pcp_get_servers_info(pcp_ctx_t *ctx, size_t *info_count) {
+    struct servers_info_data d = {NULL, 0};
+
+    if (!info_count) {
+        return NULL;
+    }
+    *info_count = 0;
+    if (!ctx) {
+        return NULL;
+    }
+
+    pcp_db_foreach_server(ctx, fill_server_info_iter, &d);
+    if (d.count == 0) {
+        return NULL;
+    }
+
+    d.info = (pcp_server_info_t *)calloc(d.count, sizeof(*d.info));
+    if (!d.info) {
+        PCP_LOG(PCP_LOGLVL_DEBUG, "%s", "Error allocating memory");
+        *info_count = d.count;
+        return NULL;
+    }
+    d.count = 0;
+    pcp_db_foreach_server(ctx, fill_server_info_iter, &d);
+
+    *info_count = d.count;
+    return d.info;
+}
+
+static int probe_server_iter(pcp_server_t *s, void *data) {
+    int *queued = (int *)data;
+    struct flow_key_data kd;
+    pcp_flow_t *f;
+
+    // pss_ping: not contacted yet. A server that is being contacted,
+    // works or was given up on is not probed.
+    if (s->server_state != pss_ping) {
+        return 0;
+    }
+
+    pcp_server_announce_key(s, &kd);
+    f = pcp_get_flow(&kd, s);
+    if (f) {
+        if (f->state != pfs_failed) {
+            return 0; // already queued
+        }
+        // the probe the server did not answer before it was given up on
+        pcp_delete_flow_intern(f);
+    }
+    f = pcp_create_flow(s, &kd);
+    if (!f) {
+        return 0;
+    }
+    f->lifetime = 0; // RFC 6887, 14.1: zero in an ANNOUNCE request
+    // as pcp_new_flow(): sent also when another flow pings the server
+    f->state = pfs_wait_for_server_init;
+    pcp_db_add_flow(f);
+    // due now: pcp_pulse() runs a server whose next_timeout has passed
+    pcp_gettime(&s->next_timeout);
+    ++*queued;
+    return 0;
+}
+
+int pcp_probe_servers(pcp_ctx_t *ctx) {
+    int queued = 0;
+
+    if (ctx) {
+        pcp_db_foreach_server(ctx, probe_server_iter, &queued);
+    }
+    return queued;
+}
+
 void pcp_flow_set_user_data(pcp_flow_t *f, void *userdata) {
     pcp_flow_t *fiter = f;
 

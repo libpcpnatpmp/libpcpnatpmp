@@ -943,6 +943,24 @@ static int breaks_prefer_failure(const pcp_flow_t *f,
            !IN6_ARE_ADDR_EQUAL(&f->map_peer.ext_ip, &msg->assigned_ext_ip);
 }
 
+// An ANNOUNCE response carries no nonce to look its flow up by; the only
+// ANNOUNCE request in the flow database is the one pcp_probe_servers()
+// queued for the server. An unsolicited ANNOUNCE (RFC 6887 section 14.1.3)
+// is the same message and carries the same epoch, so it answers that
+// request too.
+// The answer is in the server's state and epoch, so the probe is done:
+// left in the database, it would be sent again at a restart or a close.
+static void end_probe_flow(pcp_server_t *s) {
+    struct flow_key_data kd;
+    pcp_flow_t *f;
+
+    pcp_server_announce_key(s, &kd);
+    f = pcp_get_flow(&kd, s);
+    if (f) {
+        pcp_delete_flow_intern(f);
+    }
+}
+
 static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
                                                pcp_recv_msg_t *msg) {
     pcp_flow_t *f;
@@ -966,11 +984,19 @@ static pcp_flow_t *server_process_rcvd_pcp_msg(pcp_server_t *s,
 
             f = pcp_get_flow_for_response(msg, s);
         }
+    } else if (msg->kd.operation == PCP_OPCODE_ANNOUNCE) {
+        end_probe_flow(s);
+        f = NULL;
     } else {
         f = pcp_get_flow_for_response(msg, s);
     }
 #else
-    f = pcp_get_flow_for_response(msg, s);
+    if (msg->kd.operation == PCP_OPCODE_ANNOUNCE) {
+        end_probe_flow(s);
+        f = NULL;
+    } else {
+        f = pcp_get_flow_for_response(msg, s);
+    }
 #endif
 
     // an ANNOUNCE reply, to send_epoch_check() or a server's announcement,
@@ -1111,8 +1137,13 @@ static inline pcp_flow_t *create_natpmp_ann_msg(pcp_server_t *s) {
     memcpy(&kd.nonce, &s->nonce, sizeof(kd.nonce));
     kd.operation = NATPMP_OPCODE_ANNOUNCE;
 
-    s->ping_flow_msg = pcp_create_flow(s, &kd);
-    pcp_db_add_flow(s->ping_flow_msg);
+    // opcode 0 is PCP's ANNOUNCE too, so a request pcp_probe_servers()
+    // queued is this request already
+    s->ping_flow_msg = pcp_get_flow(&kd, s);
+    if (!s->ping_flow_msg) {
+        s->ping_flow_msg = pcp_create_flow(s, &kd);
+        pcp_db_add_flow(s->ping_flow_msg);
+    }
 
     return s->ping_flow_msg;
 }
@@ -1495,6 +1526,14 @@ static int earliest_timeout_iter(pcp_flow_t *f, void *data) {
     return 0;
 }
 
+void pcp_server_announce_key(const pcp_server_t *s, struct flow_key_data *kd) {
+    memset(kd, 0, sizeof(*kd));
+    memcpy(&kd->src_ip, s->src_ip, sizeof(kd->src_ip));
+    memcpy(&kd->pcp_server_ip, s->pcp_ip, sizeof(kd->pcp_server_ip));
+    memcpy(&kd->nonce, &s->nonce, sizeof(kd->nonce));
+    kd->operation = PCP_OPCODE_ANNOUNCE;
+}
+
 // Asks the server for its epoch, which its answer carries: an ANNOUNCE, or
 // for NAT-PMP the external address request. Its reply goes through the
 // restart check like any other.
@@ -1502,11 +1541,7 @@ static void send_epoch_check(pcp_server_t *s) {
     struct flow_key_data kd;
 
     // the server's current source address, which may have changed
-    memset(&kd, 0, sizeof(kd));
-    memcpy(&kd.src_ip, s->src_ip, sizeof(kd.src_ip));
-    memcpy(&kd.pcp_server_ip, s->pcp_ip, sizeof(kd.pcp_server_ip));
-    memcpy(&kd.nonce, &s->nonce, sizeof(kd.nonce));
-    kd.operation = PCP_OPCODE_ANNOUNCE;
+    pcp_server_announce_key(s, &kd);
     if (!s->epoch_check_msg) {
         // not in the flow database: it is the server's, not a mapping
         s->epoch_check_msg = pcp_create_flow(s, &kd);
