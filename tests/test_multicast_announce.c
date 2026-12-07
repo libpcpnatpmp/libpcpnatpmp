@@ -348,6 +348,84 @@ static void second_client_on_host(const char *address) {
     pcp_terminate(first, 0);
 }
 
+/* Sends the `len` octets of the NAT-PMP response `resp`, with `epoch` put
+ * in, from `fd` to `to`. */
+static void send_natpmp(int fd, unsigned char *resp, size_t len, uint32_t epoch,
+                        const struct sockaddr_in *to) {
+    uint32_t e = htonl(epoch);
+
+    memcpy(resp + 4, &e, sizeof(e));
+    TEST(sendto(fd, resp, len, 0, (const struct sockaddr *)to, sizeof(*to)) ==
+         (ssize_t)len);
+}
+
+/* RFC 6886 section 3.2.1: a gateway that gets an external address sends it
+ * to 224.0.0.1:5350. For a client whose address request got Network Failure
+ * (result 3), it is the answer: the client maps at once, and does not ask
+ * again after the 30 s wait of an error with no lifetime. */
+static void natpmp_announce_ends_failure_wait(const char *address) {
+    char server_str[64];
+    char client_str[64];
+    unsigned char buf[PCP_MAX_LEN];
+    /* version 0, response to opcode 0, result 3, epoch, no address */
+    unsigned char failure[12] = {0, 0x80, 0, 3};
+    /* the same with result 0 and address 7.7.7.7 */
+    unsigned char announce[12] = {0, 0x80, 0, 0, 0, 0, 0, 0, 7, 7, 7, 7};
+    /* response to a TCP mapping request: result 0, epoch, internal port,
+     * external port 40000, lifetime 600 s */
+    unsigned char mapped[16] = {0,    0x82, 0,    0,    0, 0, 0,    0,
+                                0x07, 0xd0, 0x9c, 0x40, 0, 0, 0x02, 0x58};
+    struct sockaddr_in peer, group;
+    struct sockaddr_storage src;
+    struct in6_addr expected;
+    pcp_ctx_t *ctx;
+    pcp_flow_t *flow;
+    pcp_flow_info_t *info;
+    size_t count = 0;
+    int fd = serve_socket(address);
+    double start = now_s();
+
+    snprintf(server_str, sizeof(server_str), "%s:%d", address, SERVER_PORT);
+    snprintf(client_str, sizeof(client_str), "%s:2000", address);
+    memset(&group, 0, sizeof(group));
+    group.sin_family = AF_INET;
+    group.sin_port = htons(ANNOUNCE_PORT);
+    TEST(inet_pton(AF_INET, "224.0.0.1", &group.sin_addr) == 1);
+
+    ctx = pcp_init(DISABLE_AUTODISCOVERY, NULL);
+    TEST(ctx != NULL);
+    TEST(pcp_add_server(ctx, Sock_pton(server_str), 0) == 0);
+    sock_pton(client_str, (struct sockaddr *)&src);
+    flow = pcp_new_flow(ctx, (struct sockaddr *)&src, NULL, NULL, IPPROTO_TCP,
+                        600, NULL);
+    TEST(flow != NULL);
+
+    /* the address request, and only one: the client then waits */
+    TEST(wait_for_request(ctx, fd, 3.0, buf, sizeof(buf), &peer) == 2);
+    TEST(buf[0] == 0 && buf[1] == NATPMP_OPCODE_ANNOUNCE);
+    send_natpmp(fd, failure, sizeof(failure), FIRST_EPOCH, &peer);
+    TEST(wait_for_request(ctx, fd, 0.5, buf, sizeof(buf), &peer) == 0);
+
+    /* the announcement is the answer: the next request is the mapping */
+    send_natpmp(fd, announce, sizeof(announce), FIRST_EPOCH + 1, &group);
+    TEST(wait_for_request(ctx, fd, 2.0, buf, sizeof(buf), &peer) == 12);
+    TEST(buf[0] == 0 && buf[1] == NATPMP_OPCODE_MAP_TCP);
+    send_natpmp(fd, mapped, sizeof(mapped), FIRST_EPOCH + 1, &peer);
+    TEST(pcp_wait(flow, 2000, 0) == pcp_state_succeeded);
+    /* far below the 30 s of PCP_MIN_ERROR_WAIT */
+    TEST(now_s() - start < 5.0);
+
+    info = pcp_flow_get_info(flow, &count);
+    TEST(info != NULL && count == 1);
+    TEST(inet_pton(AF_INET6, "::ffff:7.7.7.7", &expected) == 1);
+    TEST(IN6_ARE_ADDR_EQUAL(&info[0].ext_ip, &expected));
+    free(info);
+
+    pcp_delete_flow(flow);
+    pcp_terminate(ctx, 0);
+    TEST(close(fd) == 0);
+}
+
 #define RANDOM_TRIALS 8
 
 int main(void) {
@@ -403,5 +481,6 @@ int main(void) {
 
     server_added_twice(address);
     second_client_on_host(address);
+    natpmp_announce_ends_failure_wait(address);
     return 0;
 }
