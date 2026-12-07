@@ -62,6 +62,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - PCP requests and pings gave up after three tries, about 23 s. They now follow RFC 6887, 8.1.1, with no limit on tries and waits growing to 1024 s, bounded by the response timeout.
 - A PEER, or a MAP for a protocol other than TCP or UDP, sent to a NAT-PMP server built an empty request and waited until the timeout. It now fails at once with UNSUPP_OPCODE or UNSUPP_PROTOCOL, as a PCP server would answer.
 - A MAP with PREFER_FAILURE, FILTER or THIRD_PARTY sent to a NAT-PMP server went out without the option and succeeded, giving a mapping on another port, open to every peer, or for the client itself. It now fails at once with UNSUPP_OPTION.
+- `pcpnatpmpc` sent a different request when a number option was mistyped: `-l abc` deleted the mapping, `-v abc` switched to NAT-PMP, `-n 300` sent protocol 44 and `-U 200` an invalid DSCP. `-l`, `-T`, `-v`, `-n`, `-U`, `-D`, `-J`, `-L` and `-E` now refuse a value that is not a number in their range and say which option is wrong.
 
 ## [1.0.0] - 2026-05-14
 

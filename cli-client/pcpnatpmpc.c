@@ -36,6 +36,7 @@
 #include "pcpnatpmp.h"
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -986,6 +987,24 @@ int main(int argc, char *argv[]) {
     return ret_val;
 }
 
+/* Returns optarg as a decimal number from 0 to max, or exits with an error
+ * naming the option. Signs, spaces and trailing characters are refused. */
+static unsigned long parse_number_arg(const char *opt_name, unsigned long max) {
+    char *end = NULL;
+    unsigned long value = 0;
+
+    if (isdigit((unsigned char)optarg[0])) {
+        errno = 0;
+        value = strtoul(optarg, &end, 10);
+    }
+    if (end == NULL || *end != '\0' || errno == ERANGE || value > max) {
+        (void)fprintf(stderr, "Invalid value for %s: '%s' (expected 0-%lu).\n",
+                      opt_name, optarg, max);
+        exit(1);
+    }
+    return value;
+}
+
 static inline void parse_opt_help(struct pcp_params *p UNUSED) {
     print_usage();
     exit(0);
@@ -1007,12 +1026,8 @@ static inline void parse_opt_server(struct pcp_params *p) {
 }
 
 static inline void parse_opt_version(struct pcp_params *p) {
-    p->pcp_version = (uint8_t)atoi(optarg);
-    // check if the version entered is supported or not
-    if (p->pcp_version > PCP_MAX_SUPPORTED_VERSION) {
-        fprintf(stderr, "Unsupported version %d \n", p->pcp_version);
-        exit(1);
-    }
+    p->pcp_version =
+        (uint8_t)parse_number_arg("--pcp-version", PCP_MAX_SUPPORTED_VERSION);
 }
 
 static inline void parse_opt_disdisc(struct pcp_params *p) {
@@ -1020,7 +1035,8 @@ static inline void parse_opt_disdisc(struct pcp_params *p) {
 }
 
 static inline void parse_opt_timeout(struct pcp_params *p) {
-    p->timeout = atoi(optarg) * 1000;
+    // pcp_wait() takes the timeout in milliseconds as an int
+    p->timeout = (uint32_t)parse_number_arg("--timeout", INT_MAX / 1000) * 1000;
 }
 
 // Longest address an -i port range may have before its ":port"
@@ -1140,13 +1156,13 @@ static inline void parse_opt_udp(struct pcp_params *p) {
 }
 
 static inline void parse_opt_prot(struct pcp_params *p) {
-    p->opt_protocol = atoi(optarg);
+    p->opt_protocol = (uint8_t)parse_number_arg("--protocol", UINT8_MAX);
     p->protocol_by_number = 1;
     p->has_mappeer_data = 1;
 }
 
 static inline void parse_opt_lifetime(struct pcp_params *p) {
-    p->opt_lifetime = (uint32_t)atoi(optarg);
+    p->opt_lifetime = (uint32_t)parse_number_arg("--lifetime", UINT32_MAX);
 }
 
 static inline void parse_opt_nonce(struct pcp_params *p) {
@@ -1160,14 +1176,16 @@ static inline void parse_opt_nonce(struct pcp_params *p) {
 }
 
 #ifdef PCP_FLOW_PRIORITY
+#define DSCP_MAX 63 // DSCP is a 6-bit field
+
 static inline void parse_opt_dscp_up(struct pcp_params *p) {
-    p->opt_dscp_up = (uint8_t)atoi(optarg);
+    p->opt_dscp_up = (uint8_t)parse_number_arg("--dscp-up", DSCP_MAX);
     p->opt_flowp = 1;
     p->has_mappeer_data = 1;
 }
 
 static inline void parse_opt_dscp_down(struct pcp_params *p) {
-    p->opt_dscp_down = (uint8_t)atoi(optarg);
+    p->opt_dscp_down = (uint8_t)parse_number_arg("--dscp-down", DSCP_MAX);
     p->opt_flowp = 1;
     p->has_mappeer_data = 1;
 }
@@ -1264,18 +1282,24 @@ static inline void parse_opt_thirdparty(struct pcp_params *p) {
 }
 
 #ifdef PCP_SADSCP
+// SADSCP packs each tolerance into 2 bits
+#define TOLERANCE_MAX 3
+
 static inline void parse_opt_sadscp_jit(struct pcp_params *p) {
-    p->jitter_tolerance = (uint8_t)atoi(optarg);
+    p->jitter_tolerance =
+        (uint8_t)parse_number_arg("--jitter-tolerance", TOLERANCE_MAX);
     p->has_sadscp_data = 1;
 }
 
 static inline void parse_opt_sadscp_los(struct pcp_params *p) {
-    p->loss_tolerance = (uint8_t)atoi(optarg);
+    p->loss_tolerance =
+        (uint8_t)parse_number_arg("--loss-tolerance", TOLERANCE_MAX);
     p->has_sadscp_data = 1;
 }
 
 static inline void parse_opt_sadscp_del(struct pcp_params *p) {
-    p->delay_tolerance = (uint8_t)atoi(optarg);
+    p->delay_tolerance =
+        (uint8_t)parse_number_arg("--delay-tolerance", TOLERANCE_MAX);
     p->has_sadscp_data = 1;
 }
 
