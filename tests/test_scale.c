@@ -275,6 +275,7 @@ int main(int argc, char **argv) {
     struct sockaddr_storage src, dst, filter_ip;
     double t_answer = 0, t_restart;
     long drops0, drops1;
+    uint32_t old_epoch;
 
     TEST(n >= 3 && n <= MAX_FLOWS);
     TEST(atexit(cleanup_server) == 0);
@@ -388,7 +389,10 @@ int main(int argc, char **argv) {
 
     /* The server restarts and its epoch starts again from zero. One
      * refreshed flow gets a reply with the lower epoch; the client must then
-     * re-send every reservation (Rapid Recovery). */
+     * re-send every reservation (Rapid Recovery). The old epoch starts at
+     * 100 and grows through the phases above, so it stays higher than the
+     * new one even when the restart phase runs longer than 100 s. */
+    old_epoch = get_pcp_server(ctx, 0)->epoch;
     stop_server(server);
     sleep(1);
     server = start_server(0, delay_us);
@@ -404,7 +408,7 @@ int main(int argc, char **argv) {
             succeeded_count, n, t_restart, sent_total - before,
             drops0 < 0 ? -1 : drops1 - drops0);
     TEST(succeeded_count >= n);
-    TEST(get_pcp_server(ctx, 0)->epoch < 100);
+    TEST(get_pcp_server(ctx, 0)->epoch < old_epoch);
     TEST(sent_total - before >= n);
 
     for (i = 0; i < n; i++) {
