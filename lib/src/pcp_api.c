@@ -314,8 +314,10 @@ pcp_fstate_e pcp_wait(pcp_flow_t *flow, int timeout, int exit_on_partial_res) {
         // check flow for reaching one of exit from wait states
         // (also handles case when flow is MAP for 0.0.0.0)
         if (pcp_eval_flow_state(flow, &ret_state) > nflow_exit_states) {
-            if ((exit_on_partial_res) ||
-                (ret_state != pcp_state_partial_result)) {
+            // one server failed and others are pending: no result yet
+            if (ret_state != pcp_state_processing &&
+                ((exit_on_partial_res) ||
+                 (ret_state != pcp_state_partial_result))) {
                 PCP_LOG_END(PCP_LOGLVL_DEBUG);
                 return ret_state;
             }
