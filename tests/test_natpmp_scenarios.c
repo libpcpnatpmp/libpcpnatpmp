@@ -322,6 +322,17 @@ typedef struct {
     const char *known_bug;
 } scenario_t;
 
+// A gateway whose epoch grows by `speed` s in 32 s maps one flow and,
+// 35 s later, a second one; it gets `requests` MAP requests, 2 when the
+// client sees no reboot.
+#define EPOCH_SPEED_STEPS(speed, requests)                                     \
+    {                                                                          \
+        {S_GW_EPOCH_SPEED, (speed)}, {S_MAP, IPPROTO_TCP, 1234, 3600, 0},      \
+            {S_RUN, 300}, {S_RUN, 35000}, {S_MAP, IPPROTO_TCP, 1235, 3600, 1}, \
+            {S_RUN, 300}, {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 1},      \
+            {S_EXPECT_MAP_REQUESTS, (requests)},                               \
+    }
+
 // A 300 ms run is many loopback round trips; when no reply is dropped,
 // the client sends each request once. Longer runs say why.
 static const scenario_t scenarios[] = {
@@ -476,16 +487,14 @@ static const scenario_t scenarios[] = {
     // time is no reboot, as it stays above 7/8 of it less 2 s for up to
     // 64 s; PCP's rule (RFC 6887 section 8.5), 15/16 less 2 s, takes it
     // for a reboot after 22 s
-    {"epoch slower than real time",
-     {{S_GW_EPOCH_SPEED, 27},
-      {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
-      {S_RUN, 300},
-      {S_RUN, 35000},
-      {S_MAP, IPPROTO_TCP, 1235, 3600, 1},
-      {S_RUN, 300},
-      {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 1},
-      {S_EXPECT_MAP_REQUESTS, 2}},
-     "the client checks the epoch by PCP's 15/16 rule, not NAT-PMP's 7/8"},
+    {"epoch slower than real time", EPOCH_SPEED_STEPS(27, 2)},
+    // RFC 6886 section 3.6: at 24/32, below 7/8, the epoch is 26 s after
+    // 35 s, more than 2 s below the 30 s expected: a reboot, seen in the
+    // reply to the second flow, and the client maps the first flow again
+    {"epoch much slower than real time", EPOCH_SPEED_STEPS(24, 3)},
+    // RFC 6886 section 3.6: at 40/32 the epoch is 43 s after 35 s; an
+    // epoch above the expected one is no reboot
+    {"epoch faster than real time", EPOCH_SPEED_STEPS(40, 2)},
     // RFC 6886 section 3.1: requests go one at a time; while the first
     // flow waits for a reply, it alone is sent, and sent again after
     // 250 ms

@@ -148,10 +148,11 @@
 
 // The time now, by the clock pcp_set_clock_fn() set.
 void pcp_gettime(struct timeval *now);
-// Epoch check of RFC 6887 section 8.5, against the previous response from
-// the server; returns nonzero when the Epoch Time is invalid, a sign that the
-// server lost its mappings. The server's clock may step back by up to one
-// second, from reordering. Every response becomes the next one's reference.
+// Epoch check of RFC 6887 section 8.5 for PCP and of RFC 6886 section 3.6
+// for NAT-PMP, against the previous response from the server; returns
+// nonzero when the Epoch Time is invalid, a sign that the server lost its
+// mappings. A PCP server's clock may step back by up to one second, from
+// reordering. Every response becomes the next one's reference.
 static inline int compare_epochs(pcp_recv_msg_t *f, pcp_server_t *s) {
     int64_t c_delta;
     int64_t s_delta;
@@ -165,8 +166,13 @@ static inline int compare_epochs(pcp_recv_msg_t *f, pcp_server_t *s) {
         PCP_LOG(PCP_LOGLVL_DEBUG,
                 "Epoch - client delta = %lld, server delta = %lld",
                 (long long)c_delta, (long long)s_delta);
-        invalid = s_delta < -1 || c_delta + 2 < s_delta - s_delta / 16 ||
-                  s_delta + 2 < c_delta - c_delta / 16;
+        if (f->recv_version == 0) {
+            // RFC 6886 section 3.6
+            invalid = s_delta + 2 < c_delta - c_delta / 8;
+        } else {
+            invalid = s_delta < -1 || c_delta + 2 < s_delta - s_delta / 16 ||
+                      s_delta + 2 < c_delta - c_delta / 16;
+        }
     }
     s->epoch = f->recv_epoch;
     s->cepoch = f->received_time;
