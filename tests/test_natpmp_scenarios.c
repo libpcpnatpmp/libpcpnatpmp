@@ -533,8 +533,7 @@ static const scenario_t scenarios[] = {
      {{S_GW_NO_NATPMP},
       {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
       {S_RUN, 300},
-      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_VERSION, 0, 0}},
-     "the flow reports result code 0"},
+      {S_EXPECT_STATE, pcp_state_failed, PCP_RES_UNSUPP_VERSION, 0, 0}}},
     // RFC 6886 sections 3.1 and 3.8: an ICMP Port Unreachable means no
     // NAT-PMP here, and the client stops at once, not after its timeout
     {"no gateway listening",
