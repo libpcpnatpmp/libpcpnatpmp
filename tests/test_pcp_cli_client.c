@@ -252,6 +252,9 @@ static void test_error_messages(void) {
         {"MAP for all protocols (-n 0) needs internal port 0.",
          {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:0",
           "-i", "127.0.0.2:1234", "-n", "0"}},
+        {"Option -i requires an argument.", {"pcpnatpmpc", "-i"}},
+        {"Option --server requires an argument.",
+         {"pcpnatpmpc", "-s", "127.0.0.1", "--server"}},
     };
     size_t i;
 

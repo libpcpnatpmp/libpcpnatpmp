@@ -293,6 +293,9 @@ static const char *get_short_opts_string(void) {
     if (!initialized) {
         char *cur = short_opts_string;
 
+        // A leading ':' makes getopt return ':', not '?', for a missing
+        // argument.
+        *cur++ = ':';
         FOREACH_OPTION(SHORT_OPT, ARG_IGNORE, SHORT_OPT_REQARG,
                        SHORT_OPT_NOARG);
         *cur = '\0';
@@ -1377,7 +1380,17 @@ static void parse_params(struct pcp_params *p, int argc, char *argv[]) {
 
         FOREACH_OPTION(PARSE_OPTION, ARG_IGNORE, ARG_IGNORE,
                        ARG_IGNORE) { // default action
-            if (c == '?') {
+            if (c == ':') {
+                if (optopt != 0) {
+                    (void)fprintf(stderr, "Option -%c requires an argument.\n",
+                                  optopt);
+                } else {
+                    (void)fprintf(stderr, "Option %s requires an argument.\n",
+                                  argv[optind - 1]);
+                }
+                print_usage();
+                exit(1);
+            } else if (c == '?') {
                 if (optopt != 0) {
                     if (isprint(optopt))
                         fprintf(stderr, "Unknown option `-%c'.\n", optopt);

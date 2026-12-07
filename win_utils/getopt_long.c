@@ -199,15 +199,20 @@ int *index;
                 long_options[match].has_arg == optional_argument) {
                 if (has_equal)
                     optarg = has_equal;
-                else
+                else if (optind < nargc)
                     optarg = nargv[optind++];
+                else
+                    optarg = NULL;
             }
             if ((long_options[match].has_arg == required_argument) &&
                 (optarg == NULL)) {
                 /*
                  * Missing argument, leading :
-                 * indicates no error should be generated
+                 * indicates no error should be generated.
+                 * As in glibc, optopt is the option's val and
+                 * nargv[optind - 1] the option itself.
                  */
+                optopt = long_options[match].val;
                 if ((opterr) && (*options != ':'))
                     (void)fprintf(stderr,
                                   "%s: option requires an argument -- %s\n",
