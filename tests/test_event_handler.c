@@ -118,6 +118,7 @@ int main(void) {
 
         memset(&s, 0, sizeof(s));
         s.epoch = ~0;
+        msg.recv_version = 2;
         EPOCH(10, 20, 0); // the first response is valid
         EPOCH(9, 20, 0);  // back by one second: reordering
         EPOCH(10, 20, 0);
@@ -137,6 +138,17 @@ int main(void) {
         // a long gap: tolerance grows by 1/16 of the elapsed time
         EPOCH(90 + 1600, 120 + 1600 + 100, 0);
         EPOCH(1690 + 1600, 1820 + 1600 + 120, 1);
+
+        // RFC 6886 section 3.6: a restart only when the epoch is more than
+        // 2 s below the last one plus 7/8 of the client's time
+        s.epoch = ~0;
+        msg.recv_version = 0;
+        EPOCH(10, 20, 0);
+        EPOCH(9, 20, 0);    // back by one second: reordering
+        EPOCH(36, 52, 0);   // server 27 s, client 32 s: 28 s expected
+        EPOCH(76, 84, 0);   // server 40 s, client 32 s: fast is no restart
+        EPOCH(100, 116, 1); // server 24 s, client 32 s
+        EPOCH(0, 117, 1);   // a restarted gateway starts over
 #undef EPOCH
     }
 
