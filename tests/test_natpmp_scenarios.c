@@ -533,7 +533,11 @@ static const scenario_t scenarios[] = {
       {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
       {S_RUN, 1000},
       {S_EXPECT_STATE, pcp_state_failed, 0, 0, 0}},
+#if defined(__linux__) || defined(WIN32)
+     NULL},
+#else
      "the client ignores ICMP Port Unreachable and waits for its timeout"},
+#endif
     // RFC 6886 section 3.3: a NAT-PMP request maps only UDP or TCP and
     // has no options. A request it cannot carry fails at once, with the
     // code a PCP server would give (RFC 6887 section 7.4), and sends nothing.

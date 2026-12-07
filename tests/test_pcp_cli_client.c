@@ -293,16 +293,21 @@ static void test_ipv4_server_cases(void) {
 
     config.server_info.default_result_code = 3;
     {
-        char *argv[] = {
-            "pcpnatpmpc", "--server",      server_arg, "--pcp-version",
-            "1",          "--fast-return", "-i",       ":1234"};
-        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 2);
+        // -d: a gateway of the host that answers with ICMP Port Unreachable
+        // is a failed server, one that never answers a pending one
+        char *argv[] = {"pcpnatpmpc",    "-d", "--server",      server_arg,
+                        "--pcp-version", "1",  "--fast-return", "-i",
+                        ":1234"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 4);
     }
 
     config.server_info.default_result_code = 255;
     {
-        char *argv[] = {"pcpnatpmpc",    "-s", server_arg, "--pcp-version", "2",
-                        "--fast-return", "-i", ":1234"};
+        // -d: a gateway of the host that answers with ICMP Port Unreachable
+        // is a failed server, and with -f it can decide the exit status
+        char *argv[] = {
+            "pcpnatpmpc",    "-d", "-s",   server_arg, "--pcp-version", "2",
+            "--fast-return", "-i", ":1234"};
         cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 }
@@ -505,13 +510,16 @@ static void test_multi_map(void) {
     cli_run_result_t result;
     char server_arg[32];
     char port[8];
-    // no server listens on this port
+    // a server that never answers; with no socket on the port, an ICMP
+    // Port Unreachable fails the flows at once
     char idle_arg[32];
     char idle_port[8];
+    PCP_SOCKET idle =
+        test_bind_udp_port("127.0.0.1", idle_port, sizeof(idle_port));
 
+    TEST(idle != PCP_INVALID_SOCKET);
     test_pcp_server_config_init(&config);
-    build_server_arg(idle_arg, sizeof(idle_arg), "127.0.0.1",
-                     free_port(idle_port, sizeof(idle_port), "127.0.0.1"));
+    build_server_arg(idle_arg, sizeof(idle_arg), "127.0.0.1", idle_port);
 
     {
         // two -i: one MAP and one table row each
@@ -733,6 +741,7 @@ static void test_multi_map(void) {
             free_cli_run_result(&result);
         }
     }
+    TEST(CLOSE(idle) == 0);
 }
 
 int main(void) {

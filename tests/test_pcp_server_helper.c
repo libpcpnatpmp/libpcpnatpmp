@@ -228,18 +228,19 @@ void test_sleep_ms(int timeout_ms) {
 #endif
 }
 
-int test_free_udp_port(const char *address, char *port, size_t port_size) {
+PCP_SOCKET test_bind_udp_port(const char *address, char *port,
+                              size_t port_size) {
     struct sockaddr_storage addr;
     socklen_t len = sizeof(addr);
     PCP_SOCKET sock;
     int ret = -1;
 
     if (sock_pton(address, (struct sockaddr *)&addr) != 0) {
-        return -1;
+        return PCP_INVALID_SOCKET;
     }
     sock = socket(addr.ss_family, SOCK_DGRAM, 0);
     if (sock == PCP_INVALID_SOCKET) {
-        return -1;
+        return PCP_INVALID_SOCKET;
     }
     if ((bind(sock, (struct sockaddr *)&addr,
               SA_LEN((struct sockaddr *)&addr)) == 0) &&
@@ -253,6 +254,19 @@ int test_free_udp_port(const char *address, char *port, size_t port_size) {
             ret = 0;
         }
     }
+    if (ret != 0) {
+        CLOSE(sock);
+        return PCP_INVALID_SOCKET;
+    }
+    return sock;
+}
+
+int test_free_udp_port(const char *address, char *port, size_t port_size) {
+    PCP_SOCKET sock = test_bind_udp_port(address, port, port_size);
+
+    if (sock == PCP_INVALID_SOCKET) {
+        return -1;
+    }
     CLOSE(sock);
-    return ret;
+    return 0;
 }

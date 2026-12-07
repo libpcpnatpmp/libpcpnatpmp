@@ -26,6 +26,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 
 ### Fixed
 
+- On Linux and Windows, a server with nothing on its port fails its flows at once, on the ICMP Port Unreachable for the first request, and not after the response timeout (RFC 6886 section 3.1). `pcpnatpmpc` then exits with a failure and does not wait for `-T`. A server that has answered before keeps the timeout.
 - `pcp_wait()` returned at once with `pcp_state_processing` when one server of a flow failed and the others had not answered yet. It now waits for them.
 - `pcp_add_server()` refuses version 0 for an IPv6 address with `PCP_ERR_UNSUP_VERSION`: NAT-PMP runs over IPv4 only (RFC 6886).
 - A flow from a global IPv6 address through a link-local server (the usual

@@ -249,3 +249,8 @@ if (NOT WIN32)
     target_link_libraries (test_filter_close pcpnatpmp)
     add_test (NAME test_filter_close COMMAND test_filter_close)
 endif ()
+
+# ICMP Port Unreachable stops a server (RFC 6886 section 3.1)
+add_executable (test_port_unreachable test_port_unreachable.c)
+target_link_libraries (test_port_unreachable pcpnatpmp)
+add_test (NAME test_port_unreachable COMMAND test_port_unreachable)

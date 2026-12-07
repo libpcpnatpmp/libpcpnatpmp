@@ -34,7 +34,8 @@ check_PROGRAMS = test_server_restart \
                  test_lifetime_cap \
                  test_short_error_wait \
                  test_multicast_announce \
-                 test_filter_close
+                 test_filter_close \
+                 test_port_unreachable
 
 noinst_HEADERS = test_macro.h test_pcp_server_helper.h test_process_helper.h \
                  test_scripted_server_helper.h
@@ -71,6 +72,10 @@ test_multicast_announce_LDFLAGS = -static
 test_filter_close_SOURCES = test_filter_close.c
 test_filter_close_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
 test_filter_close_LDFLAGS = -static
+
+test_port_unreachable_SOURCES = test_port_unreachable.c
+test_port_unreachable_LDADD = $(top_builddir)/lib/libpcpnatpmp.la
+test_port_unreachable_LDFLAGS = -static
 
 test_server_restart_SOURCES = test_server_restart.c $(TEST_PCP_SERVER_HELPER_SOURCES)
 test_server_restart_LDADD = $(top_builddir)/lib/libpcpnatpmp.la -lpthread

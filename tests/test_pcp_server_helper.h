@@ -47,6 +47,13 @@ int test_pcp_flow_succeeds(pcp_ctx_t *ctx, struct sockaddr *source,
 
 void test_sleep_ms(int timeout_ms);
 
+// Binds a UDP socket to a free port on the numeric address and writes the
+// port to port as a decimal string. The socket holds the port and reads
+// nothing: a server that never answers. Returns PCP_INVALID_SOCKET on
+// failure.
+PCP_SOCKET test_bind_udp_port(const char *address, char *port,
+                              size_t port_size);
+
 // Writes a UDP port that is free on the numeric address to port as a
 // decimal string, for a server the test starts on it. The port is released
 // before returning, so another process can take it before the server binds;
