@@ -23,6 +23,7 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -228,7 +229,9 @@ static void test_invalid_numbers(void) {
         {"--pcp-version", "3", "Invalid value for --pcp-version: '3'"},
         {"--pcp-version", "257", "Invalid value for --pcp-version: '257'"},
         {"--protocol", "300", "Invalid value for --protocol: '300'"},
-        {"--protocol", "udp", "Invalid value for --protocol: 'udp'"},
+        {"--protocol", "nosuchproto", "Unknown protocol 'nosuchproto'."},
+        // only digits alone are a number; 1x is looked up as a name
+        {"--protocol", "1x", "Unknown protocol '1x'."},
 #ifdef PCP_FLOW_PRIORITY
         {"--dscp-up", "64", "Invalid value for --dscp-up: '64'"},
         {"--dscp-down", "200", "Invalid value for --dscp-down: '200'"},
@@ -272,7 +275,8 @@ static void test_invalid_numbers(void) {
 #endif
 }
 
-// -n takes the bounds of the protocol field.
+// -n takes the bounds of the protocol field and a name from the system's
+// protocol database; a host without "udp" in that database skips the name.
 static void test_protocol_values(void) {
     struct {
         const char *internal;
@@ -282,6 +286,7 @@ static void test_protocol_values(void) {
         // protocol 0 means all protocols and needs internal port 0
         {"127.0.0.1:0", "0", "UNK"},
         {"127.0.0.1:1234", "255", "UNK"},
+        {"127.0.0.1:1234", "udp", "UDP"},
     };
     test_pcp_server_config_t config;
     char server_arg[32];
@@ -300,8 +305,15 @@ static void test_protocol_values(void) {
                         "-s",         server_arg,
                         "-i",         (char *)cases[i].internal,
                         "-n",         (char *)cases[i].protocol};
-        cli_run_result_t result = run_cli_with_servers(
-            (int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 1);
+        cli_run_result_t result;
+
+        if (strcmp(cases[i].protocol, "udp") == 0 &&
+            getprotobyname("udp") == NULL) {
+            printf("No \"udp\" in the protocol database: skipping -n udp\n");
+            continue;
+        }
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, &config, 1);
         expect_exit_code(&result, 0);
         TEST(contains_string(result.stdout_data, cases[i].shown));
         free_cli_run_result(&result);

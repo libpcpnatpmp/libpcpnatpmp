@@ -193,7 +193,7 @@ typedef pcp_deviceid_option_t pcp_app_deviceid_t;
     OPTION(SHORT(u), udp, "udp", NOARG,                                        \
            TABS2 "Set flow's protocol to UDP. With -t, map both.")             \
     OPTION(SHORT(n), prot, "protocol", REQARG,                                 \
-           TABS1 "Set flow's protocol by protocol number.")                    \
+           TABS1 "Set flow's protocol by number or name.")                     \
     OPTION(SHORT(l), lifetime, "lifetime", REQARG,                             \
            TABS1 "Set flow's lifetime (in seconds).")                          \
     OPTION(NOSHORT, nonce, "nonce", REQARG,                                    \
@@ -1155,8 +1155,21 @@ static inline void parse_opt_udp(struct pcp_params *p) {
     p->has_mappeer_data = 1;
 }
 
+// Takes a protocol number, or a name from the system's protocol database.
+// Only an argument of digits alone is a number, so a name such as 3pc that
+// starts with a digit is still looked up.
 static inline void parse_opt_prot(struct pcp_params *p) {
-    p->opt_protocol = (uint8_t)parse_number_arg("--protocol", UINT8_MAX);
+    if (optarg[0] != '\0' && optarg[strspn(optarg, "0123456789")] == '\0') {
+        p->opt_protocol = (uint8_t)parse_number_arg("--protocol", UINT8_MAX);
+    } else {
+        struct protoent *proto = getprotobyname(optarg);
+
+        if (proto == NULL || proto->p_proto < 0 || proto->p_proto > UINT8_MAX) {
+            (void)fprintf(stderr, "Unknown protocol '%s'.\n", optarg);
+            exit(1);
+        }
+        p->opt_protocol = (uint8_t)proto->p_proto;
+    }
     p->protocol_by_number = 1;
     p->has_mappeer_data = 1;
 }

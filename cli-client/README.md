@@ -59,7 +59,7 @@ MAP and PEER options:
     -t, -u, -n
         These three options are used to set the flow’s protocol type:
         --tcp (the default), --udp, or --protocol with a protocol number
-        (0-255).
+        (0-255) or a name from the system protocol table, such as udp or sctp.
 
     -l, --lifetime
         Requested lifetime of the mapping in seconds, 0-4294967295 (default
