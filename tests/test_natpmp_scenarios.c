@@ -507,8 +507,9 @@ static const scenario_t scenarios[] = {
       {S_RUN, 1500},
       {S_EXPECT_STATE, pcp_state_succeeded, 0, 0, 0}}},
     // RFC 6886 section 3.2: the address in a reply with a non-zero result
-    // is not defined, and is ignored; 3 is Network Failure. The client asks
-    // again only after 25 to 30 s.
+    // is not defined, and is ignored; 3 is Network Failure. A NAT-PMP error
+    // has no lifetime, so the probe waits PCP_MIN_ERROR_WAIT, 30 s, before
+    // it asks again.
     {"external address with a non-zero result",
      {{S_GW_ANNOUNCE_RESULT, 3},
       {S_MAP, IPPROTO_TCP, 1234, 3600, 0},
