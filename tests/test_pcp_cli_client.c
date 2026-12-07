@@ -229,6 +229,29 @@ static void test_error_messages(void) {
     } cases[] = {
         {"Entered invalid server address '[127.0.0.1'!",
          {"pcpnatpmpc", "-d", "-s", "[127.0.0.1", "-i", "127.0.0.1:1234"}},
+        {"MAP and PEER need an internal address: use -i.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-t"}},
+        {"MAP and PEER need an internal address: use -i.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-e", "127.0.0.1:5555",
+          "-p", "127.0.0.1:9"}},
+        {"No PCP server: -d disables auto-discovery",
+         {"pcpnatpmpc", "-d", "-i", "127.0.0.1:1234"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:0",
+          "-p", "127.0.0.1:9"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-p", "127.0.0.1"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-p", "127.0.0.1:9", "-n", "0"}},
+        {"MAP for all protocols (-n 0) needs internal port 0.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-n", "0"}},
+        // the port of every -i is checked, not only the first
+        {"MAP for all protocols (-n 0) needs internal port 0.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:0",
+          "-i", "127.0.0.2:1234", "-n", "0"}},
     };
     size_t i;
 
@@ -482,6 +505,19 @@ static void test_map_options(void) {
     {
         char *argv[] = {"pcpnatpmpc", "-d", "-s",    server_arg, "-i",
                         ":1234",      "-e", ":5678", "-P"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
+    }
+
+    {
+        // the library sends a wildcard -p as a MAP, not as a PEER
+        char *argv[] = {"pcpnatpmpc", "-d", "-s",      server_arg, "-i",
+                        ":0",         "-p", "0.0.0.0", "-n",       "0"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
+    }
+
+    {
+        // a MAP with -e needs no -i
+        char *argv[] = {"pcpnatpmpc", "-d", "-s", server_arg, "-e", ":5678"};
         cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 
