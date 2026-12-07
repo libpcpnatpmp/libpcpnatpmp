@@ -116,12 +116,22 @@ int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
     return sum;
 }
 
+pcp_flow_t *scripted_new_flow(pcp_ctx_t *ctx, int i) {
+    char addr[32];
+    pcp_flow_t *flow;
+
+    TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%d", 1234 + i) <
+         (int)sizeof(addr));
+    flow =
+        pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL, IPPROTO_TCP, 3600, NULL);
+    TEST(flow != NULL);
+    return flow;
+}
+
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
                          size_t req_len, struct sockaddr_storage *from) {
-    pcp_flow_t *flow = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL,
-                                    NULL, IPPROTO_TCP, 3600, NULL);
+    pcp_flow_t *flow = scripted_new_flow(ctx, 0);
 
-    TEST(flow != NULL);
     TEST(scripted_server_pump(ctx, server, 500, req, req_len, from) > 0);
     return flow;
 }
