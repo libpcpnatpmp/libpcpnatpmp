@@ -211,6 +211,40 @@ static void test_invalid_inputs(void) {
     }
 }
 
+// Runs the CLI with an argv that ends in NULL.
+static cli_run_result_t run_cli_null_ended(char **argv) {
+    int argc = 0;
+
+    while (argv[argc] != NULL) {
+        argc++;
+    }
+    return run_cli(argc, argv);
+}
+
+// Each case fails before anything is sent, so no server is started.
+static void test_error_messages(void) {
+    struct {
+        const char *message;
+        char *argv[16];
+    } cases[] = {
+        {"Entered invalid server address '[127.0.0.1'!",
+         {"pcpnatpmpc", "-d", "-s", "[127.0.0.1", "-i", "127.0.0.1:1234"}},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        cli_run_result_t result = run_cli_null_ended(cases[i].argv);
+
+        expect_exit_code(&result, 1);
+        if (!contains_string(result.stderr_data, cases[i].message)) {
+            printf("Expected \"%s\" on stderr:\n%s\n", cases[i].message,
+                   result.stderr_data);
+        }
+        TEST(contains_string(result.stderr_data, cases[i].message));
+        free_cli_run_result(&result);
+    }
+}
+
 static void test_timeout_and_parse_cases(void) {
     char *argv_long_opt[] = {"pcpnatpmpc",    "--disable-autodiscovery",
                              "--server",      "1.2.3.4:1234",
@@ -741,6 +775,7 @@ int main(void) {
 
     test_usage_output();
     test_invalid_inputs();
+    test_error_messages();
     test_timeout_and_parse_cases();
     test_ipv4_server_cases();
     test_silent_server();

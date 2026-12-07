@@ -904,9 +904,14 @@ int main(int argc, char *argv[]) {
         struct sockaddr *sa;
 
         sa = Sock_pton(server->server);
+        if (!sa) {
+            (void)fprintf(stderr, "Entered invalid server address '%s'!\n",
+                          server->server);
+            exit(1);
+        }
         // -v is checked in parse_opt_version(), so this is version 0 on IPv6
-        if (sa && pcp_add_server(p.ctx, sa, server->version) ==
-                      PCP_ERR_UNSUP_VERSION) {
+        if (pcp_add_server(p.ctx, sa, server->version) ==
+            PCP_ERR_UNSUP_VERSION) {
             (void)fprintf(stderr,
                           "-v 0 (NAT-PMP) needs an IPv4 server, not %s.\n",
                           server->server);
