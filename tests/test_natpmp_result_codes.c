@@ -162,6 +162,7 @@ int main(void) {
 
     // RFC 6886 section 3.5 codes, as RFC 6887 section 7.4 codes
     check(0, pcp_state_succeeded, 0);            // Success
+    check(1, pcp_state_failed, 1);               // Unsupported Version
     check(2, pcp_state_failed, 2);               // Not Authorized/Refused
     check(3, pcp_state_short_lifetime_error, 7); // Network Failure
     check(4, pcp_state_short_lifetime_error, 8); // Out of resources
@@ -170,7 +171,8 @@ int main(void) {
 
     check_gateway(0, 3, 0, pcp_state_succeeded, 0);
     check_gateway(2, 3, 0, pcp_state_succeeded, 0);
-    check_gateway(0, 2, 0, pcp_state_failed, 0);
+    // a refused probe fails the flow with the probe's code
+    check_gateway(0, 2, 0, pcp_state_failed, 2);
 
     PD_SOCKET_CLEANUP();
     return 0;

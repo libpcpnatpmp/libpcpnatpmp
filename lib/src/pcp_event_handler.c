@@ -1152,6 +1152,28 @@ static int flow_send_event_iter(pcp_flow_t *f, void *data) {
     return 0;
 }
 
+struct flows_result_data {
+    pcp_server_t *s;
+    uint32_t result;
+};
+
+static int set_flow_result_iter(pcp_flow_t *f, void *data) {
+    struct flows_result_data *d = (struct flows_result_data *)data;
+
+    if (f->pcp_server_indx == d->s->index) {
+        f->recv_result = d->result;
+    }
+
+    return 0;
+}
+
+// gives the flows of a server the result that stops it
+static void set_flows_result(pcp_server_t *s, uint32_t result) {
+    struct flows_result_data d = {s, result};
+
+    pcp_db_foreach_flow(s->ctx, set_flow_result_iter, &d);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 //                 Server state machine event handlers
 
@@ -1247,6 +1269,7 @@ static pcp_server_state_e handle_wait_ping_resp_recv(pcp_server_t *s) {
         }
         pcp_gettime(&s->next_timeout);
         if (msg->recv_result != PCP_RES_SUCCESS) {
+            set_flows_result(s, msg->recv_result);
             return pss_set_not_working;
         }
         s->epoch = msg->recv_epoch;
@@ -1304,6 +1327,7 @@ static pcp_server_state_e handle_version_negotiation(pcp_server_t *s) {
                 "Version negotiation failed for server %s. "
                 "Disabling sending messages to it.",
                 s->pcp_server_paddr);
+        set_flows_result(s, PCP_RES_UNSUPP_VERSION);
 
         return pss_set_not_working;
     }
