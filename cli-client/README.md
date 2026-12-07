@@ -44,6 +44,14 @@ Addresses are written `address[:port]`; put an IPv6 address in brackets when it 
     -f, --fast-return
         Exit as soon as the first PCP response arrives.
 
+    --list-servers
+        Probe every PCP and NAT-PMP server, found by auto-discovery or given
+        with -s, and print its address, port, protocol version (PCP v1, PCP v2
+        or NAT-PMP), state and epoch. Waits until each server answered or the
+        timeout (-T) ran out. Makes no mapping, and cannot be combined with
+        MAP, PEER or SADSCP options. Exit status: 0 if a server works, 2 if
+        none answered, 1 if there is no server.
+
 MAP and PEER options:
 
     -i, --internal

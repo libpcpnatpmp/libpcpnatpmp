@@ -177,6 +177,9 @@ typedef pcp_deviceid_option_t pcp_app_deviceid_t;
            TABS2 "Receive response timeout in seconds. (default 1)")           \
     OPTION(SHORT(f), fast_ret, "fast-return", NOARG,                           \
            TABS1 "Exit immediately after first PCP response.")                 \
+    OPTION(NOSHORT, list_servers, "list-servers", NOARG,                       \
+           TABS1 "List the PCP and NAT-PMP servers with their\n" TABS4         \
+                 "version and epoch. Exits 2 if none answered.")               \
     HELP_MSG("")                                                               \
     HELP_MSG("MAP/PEER operation related options:")                            \
     OPTION(SHORT(i), int, "internal", REQARG,                                  \
@@ -516,6 +519,8 @@ struct pcp_params {
     uint8_t protocol_by_number;
     uint8_t protocols[2];
     size_t protocol_count;
+    // --list-servers
+    uint8_t list_servers;
 };
 
 static void parse_params(struct pcp_params *p, int argc, char *argv[]);
@@ -818,6 +823,141 @@ static pcp_fstate_e wait_for_flows(struct pcp_params *p) {
     }
 }
 
+static const char *server_status_name(pcp_server_status_e status) {
+    switch (status) {
+    case pcp_server_working:
+        return "working";
+    case pcp_server_not_working:
+        return "not working";
+    default:
+        return "no answer";
+    }
+}
+
+static pcp_server_info_t *get_servers_info(pcp_ctx_t *ctx, size_t *cnt) {
+    pcp_server_info_t *info = pcp_get_servers_info(ctx, cnt);
+
+    if ((!info) && (*cnt != 0)) {
+        (void)fprintf(stderr, "Out of memory listing the PCP servers.\n");
+        exit(1);
+    }
+    return info;
+}
+
+static int any_server_probing(pcp_ctx_t *ctx) {
+    size_t cnt = 0, i;
+    pcp_server_info_t *info = get_servers_info(ctx, &cnt);
+    int probing = 0;
+
+    for (i = 0; i < cnt; i++) {
+        if (info[i].status == pcp_server_probing) {
+            probing = 1;
+        }
+    }
+    free(info);
+    return probing;
+}
+
+// asks every server for its epoch, waits until each answered or the timeout
+// (ms) ran out, prints them; exit status as main()'s
+static int list_servers(pcp_ctx_t *ctx, uint32_t timeout) {
+    PCP_SOCKET fd = pcp_get_socket(ctx);
+    struct timeval end, now;
+    pcp_server_info_t *info;
+    size_t cnt = 0, i;
+    int working = 0;
+
+    pcp_probe_servers(ctx);
+    gettimeofday(&end, NULL);
+    end.tv_sec += timeout / 1000;
+    end.tv_usec += (timeout % 1000) * 1000;
+    end.tv_sec += end.tv_usec / 1000000;
+    end.tv_usec %= 1000000;
+
+    for (;;) {
+        struct timeval tv = {0, 0}, left;
+        fd_set read_fds;
+
+        pcp_pulse(ctx, &tv);
+        if (!any_server_probing(ctx)) {
+            break;
+        }
+        gettimeofday(&now, NULL);
+        left.tv_sec = end.tv_sec - now.tv_sec;
+        left.tv_usec = end.tv_usec - now.tv_usec;
+        if (left.tv_usec < 0) {
+            left.tv_sec--;
+            left.tv_usec += 1000000;
+        }
+        if (left.tv_sec < 0) {
+            break;
+        }
+        if ((tv.tv_sec == 0 && tv.tv_usec == 0) || (tv.tv_sec > left.tv_sec) ||
+            (tv.tv_sec == left.tv_sec && tv.tv_usec > left.tv_usec)) {
+            tv = left;
+        }
+        FD_ZERO(&read_fds);
+        FD_SET(fd, &read_fds);
+        if (select((int)fd + 1, &read_fds, NULL, NULL, &tv) < 0) {
+#ifdef WIN32
+            // Winsock reports the error here, not in errno
+            int err = WSAGetLastError();
+#else
+            int err = errno;
+
+            if (err == EINTR) {
+                continue; // the deadline above still ends the wait
+            }
+#endif
+            (void)fprintf(
+                stderr, "Waiting for the PCP servers failed: error %d\n", err);
+            pcp_terminate(ctx, 0);
+            return 1;
+        }
+    }
+
+    info = get_servers_info(ctx, &cnt);
+    if (cnt == 0) {
+        (void)fprintf(stderr, "No PCP server found.\n");
+        pcp_terminate(ctx, 0);
+        return 1;
+    }
+    printf("%-40s %5s %-7s %-11s %10s\n", "PCP Server IP", "Port", "Version",
+           "State", "Epoch");
+    for (i = 0; i < cnt; i++) {
+        // the address, then "%" and a 32-bit scope id
+        char ip[INET6_ADDRSTRLEN + 11];
+        char version[16] = "-";
+        char epoch[16] = "-";
+        int working_now = info[i].status == pcp_server_working;
+
+        if (working_now) {
+            if (info[i].pcp_version == 0) {
+                (void)snprintf(version, sizeof(version), "NAT-PMP");
+            } else {
+                (void)snprintf(version, sizeof(version), "PCP v%u",
+                               (unsigned)info[i].pcp_version);
+            }
+            working = 1;
+        }
+        if (info[i].epoch_known) {
+            (void)snprintf(epoch, sizeof(epoch), "%lu",
+                           (unsigned long)info[i].epoch);
+        }
+        (void)inet_ntop(AF_INET6, &info[i].ip, ip, INET6_ADDRSTRLEN);
+        // fe80::1%2 and fe80::1%3 are two servers
+        if (IN6_IS_ADDR_LINKLOCAL(&info[i].ip)) {
+            (void)snprintf(ip + strlen(ip), sizeof(ip) - strlen(ip), "%%%lu",
+                           (unsigned long)info[i].scope_id);
+        }
+        printf("%-40s %5hu %-7s %-11s %10s\n", ip, ntohs(info[i].port), version,
+               server_status_name(info[i].status), epoch);
+    }
+    free(info);
+    pcp_terminate(ctx, 0);
+    return working ? 0 : 2;
+}
+
 int main(int argc, char *argv[]) {
     struct pcp_params p;
     struct sockaddr_storage destination_ip;
@@ -914,6 +1054,11 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    if (p.list_servers) {
+        ret_val = list_servers(p.ctx, p.timeout);
+        PD_SOCKET_CLEANUP();
+        return ret_val;
+    }
     if (p.has_mappeer_data) {
         do { // once per -i, and per protocol of -t -u
             size_t k;
@@ -1285,6 +1430,10 @@ static inline void parse_opt_sadscp_app(struct pcp_params *p) {
 }
 #endif
 
+static inline void parse_opt_list_servers(struct pcp_params *p) {
+    p->list_servers = 1;
+}
+
 #define PARSE_OPTION(A, B, C, D, E)                                            \
     if (((c == 0) && (option_index == E_##B)) || (c == A[0] && (c != 0))) {    \
         parse_opt_##B(p);                                                      \
@@ -1342,7 +1491,13 @@ static void parse_params(struct pcp_params *p, int argc, char *argv[]) {
         print_usage();
         exit(1);
     }
-    if ((!p->has_mappeer_data) && (!p->has_sadscp_data)) {
+    if ((p->list_servers) && ((p->has_mappeer_data) || (p->has_sadscp_data))) {
+        (void)fprintf(stderr,
+                      "--list-servers takes no MAP/PEER or SADSCP options.\n");
+        print_usage();
+        exit(1);
+    }
+    if ((!p->has_mappeer_data) && (!p->has_sadscp_data) && (!p->list_servers)) {
         fprintf(
             stderr,
             "give at least one parameter for MAP/PEER op. or for SADSCP op\n");

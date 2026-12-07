@@ -735,6 +735,86 @@ static void test_multi_map(void) {
     }
 }
 
+static void test_list_servers(void) {
+    test_pcp_server_config_t configs[2];
+    cli_run_result_t result;
+    char server_arg[2][40];
+    char port[2][8];
+
+    {
+        char *argv[] = {"pcpnatpmpc", "--list-servers", "-i", ":1234"};
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data,
+                             "--list-servers takes no MAP/PEER"));
+        free_cli_run_result(&result);
+    }
+
+    {
+        char *argv[] = {"pcpnatpmpc", "-d", "--list-servers", "-T", "1"};
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data, "No PCP server"));
+        free_cli_run_result(&result);
+    }
+
+    // a server that answers nothing: listed, exit 2
+    {
+        // nothing binds the port again, so no server listens on it
+        build_server_arg(server_arg[0], sizeof(server_arg[0]), "127.0.0.1",
+                         free_port(port[0], sizeof(port[0]), "127.0.0.1"));
+        char *argv[] = {"pcpnatpmpc",     "-d", "-s", server_arg[0],
+                        "--list-servers", "-T", "1"};
+        result = run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+        expect_exit_code(&result, 2);
+        TEST(contains_string(result.stdout_data, "no answer"));
+        free_cli_run_result(&result);
+    }
+
+    // a PCP v1 server: the client falls back from version 2
+    test_pcp_server_config_init(&configs[0]);
+    configs[0].server_port = free_port(port[0], sizeof(port[0]), "0.0.0.0");
+    configs[0].server_address = "127.0.0.1";
+    configs[0].server_info.server_version = 1;
+    configs[0].server_info.end_after_recv = 2;
+    build_server_arg(server_arg[0], sizeof(server_arg[0]), "127.0.0.1",
+                     configs[0].server_port);
+    {
+        char *argv[] = {"pcpnatpmpc",     "-d", "-s", server_arg[0],
+                        "--list-servers", "-T", "2"};
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, configs, 1);
+        expect_exit_code(&result, 0);
+        TEST(contains_string(result.stdout_data, "PCP v1  working"));
+        free_cli_run_result(&result);
+    }
+
+#ifdef PCP_USE_IPV6_SOCKET
+    // a PCP v1 and a PCP v2 server in one list
+    configs[0].server_port = free_port(port[0], sizeof(port[0]), "0.0.0.0");
+    build_server_arg(server_arg[0], sizeof(server_arg[0]), "127.0.0.1",
+                     configs[0].server_port);
+    test_pcp_server_config_init(&configs[1]);
+    configs[1].server_port = free_port(port[1], sizeof(port[1]), "::1");
+    configs[1].server_address = "::1";
+    configs[1].server_info.server_version = 2;
+    configs[1].server_info.end_after_recv = 1;
+    build_server_arg(server_arg[1], sizeof(server_arg[1]), "::1",
+                     configs[1].server_port);
+    {
+        char *argv[] = {"pcpnatpmpc",     "-d", "-s",
+                        server_arg[0],    "-s", server_arg[1],
+                        "--list-servers", "-T", "2"};
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, configs, 2);
+        expect_exit_code(&result, 0);
+        TEST(contains_string(result.stdout_data, "PCP v1  working"));
+        TEST(contains_string(result.stdout_data, "PCP v2  working"));
+        free_cli_run_result(&result);
+    }
+#endif
+}
+
 int main(void) {
     PD_SOCKET_STARTUP();
     pcp_log_level = 5;
@@ -745,6 +825,7 @@ int main(void) {
     test_ipv4_server_cases();
     test_silent_server();
     test_ipv6_server_cases();
+    test_list_servers();
     test_version_after_server();
     test_natpmp_ipv6_server();
     test_map_options();
