@@ -255,6 +255,9 @@ static void test_error_messages(void) {
         {"Option -i requires an argument.", {"pcpnatpmpc", "-i"}},
         {"Option --server requires an argument.",
          {"pcpnatpmpc", "-s", "127.0.0.1", "--server"}},
+        {"Unexpected argument 'tcp'.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "tcp"}},
     };
     size_t i;
 

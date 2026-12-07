@@ -1408,6 +1408,11 @@ static void parse_params(struct pcp_params *p, int argc, char *argv[]) {
             } // LCOV_EXCL_STOP
         }
     }
+    if (optind < argc) {
+        (void)fprintf(stderr, "Unexpected argument '%s'.\n", argv[optind]);
+        print_usage();
+        exit(1);
+    }
     if ((p->has_mappeer_data) && (p->has_sadscp_data)) {
         fprintf(
             stderr,

@@ -65,6 +65,7 @@ The format is inspired by Keep a Changelog and this project follows Semantic Ver
 - `pcpnatpmpc` skipped a `-s` server address it could not parse; it now exits and names the address.
 - `pcpnatpmpc` ended every refused flow with "Could not create flow"; it now says what to fix: a missing `-i`, `-d` without `-s`, a PEER without both ports, or `-n 0` with a port.
 - `pcpnatpmpc` called an option given without its value "Unknown option"; it now says the option needs an argument.
+- `pcpnatpmpc` ignored words that are not options, such as `tcp` in `-i 10.0.0.1:80 tcp`; it now exits and names the word.
 
 ## [1.0.0] - 2026-05-14
 
