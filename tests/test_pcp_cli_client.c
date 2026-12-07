@@ -744,6 +744,50 @@ static void test_multi_map(void) {
     TEST(CLOSE(idle) == 0);
 }
 
+// -f with one server failed, one succeeded and one pending: the success sets
+// the exit status, whatever the order of the servers. 127.0.0.2 and 127.0.0.3
+// are on the loopback, and ICMP Port Unreachable fails a server, only on Linux
+// and Windows.
+static void test_fast_return_best_result(void) {
+#if defined(__linux__) || defined(WIN32)
+    test_pcp_server_config_t config;
+    cli_run_result_t result;
+    char ok_arg[32];
+    char ok_port[8];
+    char failed_arg[32];
+    char failed_port[8];
+    char idle_arg[32];
+    char idle_port[8];
+    PCP_SOCKET idle =
+        test_bind_udp_port("127.0.0.3", idle_port, sizeof(idle_port));
+
+    TEST(idle != PCP_INVALID_SOCKET);
+    build_server_arg(idle_arg, sizeof(idle_arg), "127.0.0.3", idle_port);
+    test_pcp_server_config_init(&config);
+    config.server_info.end_after_recv = 1;
+    config.server_address = "127.0.0.1";
+    config.server_port = free_port(ok_port, sizeof(ok_port), "127.0.0.1");
+    build_server_arg(ok_arg, sizeof(ok_arg), "127.0.0.1", ok_port);
+    // no socket on the port: the ICMP Port Unreachable comes back before the
+    // client sends to the next server, so this server fails first
+    build_server_arg(failed_arg, sizeof(failed_arg), "127.0.0.2",
+                     free_port(failed_port, sizeof(failed_port), "127.0.0.2"));
+    {
+        // the last -s is the first server of the flow, and is sent to first
+        char *argv[] = {"pcpnatpmpc",    "-d", "-s",       idle_arg, "-s",
+                        ok_arg,          "-s", failed_arg, "-f",     "-i",
+                        "127.0.0.1:1234"};
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, &config, 1);
+        expect_exit_code(&result, 0);
+        TEST(contains_string(result.stdout_data, "Flow signaling succeeded."));
+        TEST(count_rows(result.stdout_data, " fail ") == 1);
+        free_cli_run_result(&result);
+    }
+    TEST(CLOSE(idle) == 0);
+#endif
+}
+
 int main(void) {
     PD_SOCKET_STARTUP();
     pcp_log_level = 5;
@@ -758,6 +802,7 @@ int main(void) {
     test_natpmp_ipv6_server();
     test_map_options();
     test_multi_map();
+    test_fast_return_best_result();
 
     PD_SOCKET_CLEANUP();
     return 0;
