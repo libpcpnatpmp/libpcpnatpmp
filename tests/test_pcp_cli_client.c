@@ -211,6 +211,69 @@ static void test_invalid_inputs(void) {
     }
 }
 
+// Runs the CLI with an argv that ends in NULL.
+static cli_run_result_t run_cli_null_ended(char **argv) {
+    int argc = 0;
+
+    while (argv[argc] != NULL) {
+        argc++;
+    }
+    return run_cli(argc, argv);
+}
+
+// Each case fails before anything is sent, so no server is started.
+static void test_error_messages(void) {
+    struct {
+        const char *message;
+        char *argv[16];
+    } cases[] = {
+        {"Entered invalid server address '[127.0.0.1'!",
+         {"pcpnatpmpc", "-d", "-s", "[127.0.0.1", "-i", "127.0.0.1:1234"}},
+        {"MAP and PEER need an internal address: use -i.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-t"}},
+        {"MAP and PEER need an internal address: use -i.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-e", "127.0.0.1:5555",
+          "-p", "127.0.0.1:9"}},
+        {"No PCP server: -d disables auto-discovery",
+         {"pcpnatpmpc", "-d", "-i", "127.0.0.1:1234"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:0",
+          "-p", "127.0.0.1:9"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-p", "127.0.0.1"}},
+        {"PEER needs a port in -i and -p",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-p", "127.0.0.1:9", "-n", "0"}},
+        {"MAP for all protocols (-n 0) needs internal port 0.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "-n", "0"}},
+        // the port of every -i is checked, not only the first
+        {"MAP for all protocols (-n 0) needs internal port 0.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:0",
+          "-i", "127.0.0.2:1234", "-n", "0"}},
+        {"Option -i requires an argument.", {"pcpnatpmpc", "-i"}},
+        {"Option --server requires an argument.",
+         {"pcpnatpmpc", "-s", "127.0.0.1", "--server"}},
+        {"Unexpected argument 'tcp'.",
+         {"pcpnatpmpc", "-d", "-s", "127.0.0.1:55390", "-i", "127.0.0.1:1234",
+          "tcp"}},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        cli_run_result_t result = run_cli_null_ended(cases[i].argv);
+
+        expect_exit_code(&result, 1);
+        if (!contains_string(result.stderr_data, cases[i].message)) {
+            printf("Expected \"%s\" on stderr:\n%s\n", cases[i].message,
+                   result.stderr_data);
+        }
+        TEST(contains_string(result.stderr_data, cases[i].message));
+        free_cli_run_result(&result);
+    }
+}
+
 static void test_timeout_and_parse_cases(void) {
     char *argv_long_opt[] = {"pcpnatpmpc",    "--disable-autodiscovery",
                              "--server",      "1.2.3.4:1234",
@@ -448,6 +511,19 @@ static void test_map_options(void) {
     {
         char *argv[] = {"pcpnatpmpc", "-d", "-s",    server_arg, "-i",
                         ":1234",      "-e", ":5678", "-P"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
+    }
+
+    {
+        // the library sends a wildcard -p as a MAP, not as a PEER
+        char *argv[] = {"pcpnatpmpc", "-d", "-s",      server_arg, "-i",
+                        ":0",         "-p", "0.0.0.0", "-n",       "0"};
+        cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
+    }
+
+    {
+        // a MAP with -e needs no -i
+        char *argv[] = {"pcpnatpmpc", "-d", "-s", server_arg, "-e", ":5678"};
         cli_exits_with((int)(sizeof(argv) / sizeof(argv[0])), argv, &config, 0);
     }
 
@@ -741,6 +817,7 @@ int main(void) {
 
     test_usage_output();
     test_invalid_inputs();
+    test_error_messages();
     test_timeout_and_parse_cases();
     test_ipv4_server_cases();
     test_silent_server();

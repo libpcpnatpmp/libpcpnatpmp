@@ -293,6 +293,9 @@ static const char *get_short_opts_string(void) {
     if (!initialized) {
         char *cur = short_opts_string;
 
+        // A leading ':' makes getopt return ':', not '?', for a missing
+        // argument.
+        *cur++ = ':';
         FOREACH_OPTION(SHORT_OPT, ARG_IGNORE, SHORT_OPT_REQARG,
                        SHORT_OPT_NOARG);
         *cur = '\0';
@@ -455,6 +458,17 @@ static void print_get_dscp(pcp_flow_t *f) {
     }
 }
 
+static uint16_t get_port(const struct sockaddr_storage *sa) {
+    switch (sa->ss_family) {
+    case AF_INET:
+        return ntohs(((const struct sockaddr_in *)sa)->sin_port);
+    case AF_INET6:
+        return ntohs(((const struct sockaddr_in6 *)sa)->sin6_port);
+    default:
+        return 0;
+    }
+}
+
 struct pcp_server_list {
     char *server;
     struct pcp_server_list *next;
@@ -565,8 +579,7 @@ static pcp_flow_t *create_flow(struct pcp_params *p, struct sockaddr *src,
                         p->ctx);
 
     if (flow == NULL) {
-        (void)fprintf(stderr, "%s:%d Could not create flow \n", __FUNCTION__,
-                      __LINE__);
+        (void)fprintf(stderr, "Could not create the flow.\n");
         exit(1);
     }
     if (p->has_nonce) {
@@ -642,6 +655,18 @@ static int internal_addrs_clash(struct sockaddr_storage *a,
         return 1;
     }
     return (IPV6_IS_ADDR_ANY(&a6) || IPV6_IS_ADDR_ANY(&b6)) ? 2 : 0;
+}
+
+// The library sends a -p of the any address as a MAP, not as a PEER.
+static int is_peer(const struct pcp_params *p, struct sockaddr_storage *dst) {
+    struct in6_addr dst6;
+    uint16_t port;
+
+    if (!p->peer_addr) {
+        return 0;
+    }
+    pcp_fill_in6_addr(&dst6, &port, NULL, (struct sockaddr *)dst);
+    return !IPV6_IS_ADDR_ANY(&dst6);
 }
 
 // Parses every -i into p->int_sas. Two -i with one flow key would make two
@@ -865,6 +890,31 @@ int main(int argc, char *argv[]) {
         exit(1);
     }
 
+    // A MAP with -e and no -i is for the source address the library uses
+    // with each server. Any other MAP, and a PEER, needs -i.
+    if ((p.has_mappeer_data) && (!p.int_addr) &&
+        ((is_peer(&p, &destination_ip)) || (!p.ext_addr))) {
+        (void)fprintf(stderr,
+                      "MAP and PEER need an internal address: use -i.\n");
+        exit(1);
+    }
+
+    // RFC 6887 section 12.1: a PEER names one protocol and both ports
+    if ((is_peer(&p, &destination_ip)) &&
+        ((p.opt_protocol == 0) || (get_port(&source_ip) == 0) ||
+         (get_port(&destination_ip) == 0))) {
+        (void)fprintf(stderr, "PEER needs a port in -i and -p, and a protocol "
+                              "other than -n 0.\n");
+        exit(1);
+    }
+
+    if ((p.dis_auto_discovery) && (!p.pcp_servers)) {
+        (void)fprintf(stderr,
+                      "No PCP server: -d disables auto-discovery, so name one "
+                      "with -s.\n");
+        exit(1);
+    }
+
     if ((p.peer_addr) && (p.opt_pfailure)) {
         fprintf(stderr,
                 "Prefer failure option can be added only to MAP message!\n");
@@ -904,9 +954,14 @@ int main(int argc, char *argv[]) {
         struct sockaddr *sa;
 
         sa = Sock_pton(server->server);
+        if (!sa) {
+            (void)fprintf(stderr, "Entered invalid server address '%s'!\n",
+                          server->server);
+            exit(1);
+        }
         // -v is checked in parse_opt_version(), so this is version 0 on IPv6
-        if (sa && pcp_add_server(p.ctx, sa, server->version) ==
-                      PCP_ERR_UNSUP_VERSION) {
+        if (pcp_add_server(p.ctx, sa, server->version) ==
+            PCP_ERR_UNSUP_VERSION) {
             (void)fprintf(stderr,
                           "-v 0 (NAT-PMP) needs an IPv4 server, not %s.\n",
                           server->server);
@@ -918,6 +973,14 @@ int main(int argc, char *argv[]) {
         do { // once per -i, and per protocol of -t -u
             size_t k;
 
+            // RFC 6887 section 11.1: all protocols (0) means all ports (0)
+            if ((!is_peer(&p, &destination_ip)) && (p.protocols[0] == 0) &&
+                (get_port(&source_ip) != 0)) {
+                (void)fprintf(stderr,
+                              "MAP for all protocols (-n 0) needs internal "
+                              "port 0.\n");
+                exit(1);
+            }
             for (k = 0; k < p.protocol_count; k++) {
                 p.opt_protocol = p.protocols[k];
                 flow =
@@ -1317,7 +1380,17 @@ static void parse_params(struct pcp_params *p, int argc, char *argv[]) {
 
         FOREACH_OPTION(PARSE_OPTION, ARG_IGNORE, ARG_IGNORE,
                        ARG_IGNORE) { // default action
-            if (c == '?') {
+            if (c == ':') {
+                if (optopt != 0) {
+                    (void)fprintf(stderr, "Option -%c requires an argument.\n",
+                                  optopt);
+                } else {
+                    (void)fprintf(stderr, "Option %s requires an argument.\n",
+                                  argv[optind - 1]);
+                }
+                print_usage();
+                exit(1);
+            } else if (c == '?') {
                 if (optopt != 0) {
                     if (isprint(optopt))
                         fprintf(stderr, "Unknown option `-%c'.\n", optopt);
@@ -1334,6 +1407,11 @@ static void parse_params(struct pcp_params *p, int argc, char *argv[]) {
                 exit(1);
             } // LCOV_EXCL_STOP
         }
+    }
+    if (optind < argc) {
+        (void)fprintf(stderr, "Unexpected argument '%s'.\n", argv[optind]);
+        print_usage();
+        exit(1);
     }
     if ((p->has_mappeer_data) && (p->has_sadscp_data)) {
         fprintf(
