@@ -36,6 +36,9 @@ PCP_SOCKET scripted_server_open(int *port);
 // 127.0.0.1:`port`.
 pcp_ctx_t *scripted_client(uint8_t version, int port);
 
+// A MAP for 127.0.0.1:(1234 + `i`) over TCP, for 3600 s.
+pcp_flow_t *scripted_new_flow(pcp_ctx_t *ctx, int i);
+
 // A MAP for 127.0.0.1:1234 over TCP, for 3600 s. Its first request is
 // read into `req`, and `*from` gets the client's address.
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
@@ -80,12 +83,12 @@ void scripted_server_send(PCP_SOCKET server, const uint8_t *resp, size_t len,
                           const struct sockaddr_storage *to);
 
 // Sends `to` a NAT-PMP ANNOUNCE response (RFC 6886 section 3.2) with
-// `result`, epoch 1000 and external address `external_ip_octet` in all four
-// octets.
+// `result`, external address `external_ip_octet` in all four octets and
+// `epoch`.
 void scripted_answer_announce(PCP_SOCKET server,
                               const struct sockaddr_storage *to,
-                              uint16_t result, uint8_t external_ip_octet);
-
+                              uint16_t result, uint8_t external_ip_octet,
+                              uint32_t epoch);
 // The state of `flow`, which has one server.
 pcp_flow_info_t scripted_flow_info(pcp_flow_t *flow);
 

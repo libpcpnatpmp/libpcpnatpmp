@@ -220,7 +220,7 @@ static void answer_ping(pcp_ctx_t *ctx, PCP_SOCKET server) {
         pcp_pulse(ctx, NULL);
         if (recv_datagram(server, buf, &from) == 2 && buf[0] == 0 &&
             buf[1] == NATPMP_OPCODE_ANNOUNCE) {
-            scripted_answer_announce(server, &from, 0, 9);
+            scripted_answer_announce(server, &from, 0, 9, 1000);
             return;
         }
     }

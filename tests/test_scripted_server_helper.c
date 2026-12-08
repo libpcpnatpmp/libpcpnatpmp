@@ -116,12 +116,22 @@ int scripted_server_run(pcp_ctx_t *ctx, PCP_SOCKET server, int ms,
     return sum;
 }
 
+pcp_flow_t *scripted_new_flow(pcp_ctx_t *ctx, int i) {
+    char addr[32];
+    pcp_flow_t *flow;
+
+    TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%d", 1234 + i) <
+         (int)sizeof(addr));
+    flow =
+        pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL, IPPROTO_TCP, 3600, NULL);
+    TEST(flow != NULL);
+    return flow;
+}
+
 pcp_flow_t *scripted_map(pcp_ctx_t *ctx, PCP_SOCKET server, uint8_t *req,
                          size_t req_len, struct sockaddr_storage *from) {
-    pcp_flow_t *flow = pcp_new_flow(ctx, Sock_pton("127.0.0.1:1234"), NULL,
-                                    NULL, IPPROTO_TCP, 3600, NULL);
+    pcp_flow_t *flow = scripted_new_flow(ctx, 0);
 
-    TEST(flow != NULL);
     TEST(scripted_server_pump(ctx, server, 500, req, req_len, from) > 0);
     return flow;
 }
@@ -154,14 +164,15 @@ void scripted_server_send(PCP_SOCKET server, const uint8_t *resp, size_t len,
 
 void scripted_answer_announce(PCP_SOCKET server,
                               const struct sockaddr_storage *to,
-                              uint16_t result, uint8_t external_ip_octet) {
+                              uint16_t result, uint8_t external_ip_octet,
+                              uint32_t epoch) {
     uint8_t resp[12] = {0};
-    uint32_t epoch = htonl(1000);
+    uint32_t epoch_be = htonl(epoch);
     uint16_t code = htons(result);
 
     resp[1] = 0x80 | NATPMP_OPCODE_ANNOUNCE;
     memcpy(resp + 2, &code, sizeof(code));
-    memcpy(resp + 4, &epoch, sizeof(epoch));
+    memcpy(resp + 4, &epoch_be, sizeof(epoch_be));
     resp[8] = resp[9] = resp[10] = resp[11] = external_ip_octet;
     scripted_server_send(server, resp, sizeof(resp), to);
 }

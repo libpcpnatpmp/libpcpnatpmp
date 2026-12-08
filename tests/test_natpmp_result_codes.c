@@ -118,12 +118,12 @@ static void check_gateway(uint8_t version, uint16_t first_announce_result,
                     TEST(retry_advanced);
                 }
                 scripted_answer_announce(server, &client, result,
-                                         result == 0 ? 9 : 0);
+                                         result == 0 ? 9 : 0, 1000);
                 announced = (result == 0);
             } else {
                 TEST(announced);
                 if (natpmp_code == 0) {
-                    scripted_answer_announce(server, &client, 3, 8);
+                    scripted_answer_announce(server, &client, 3, 8, 1000);
                 }
                 answer_map(server, req, got, &client, natpmp_code);
             }

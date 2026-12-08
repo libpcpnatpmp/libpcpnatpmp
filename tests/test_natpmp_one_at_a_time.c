@@ -61,7 +61,7 @@ static void gateway(PCP_SOCKET server, unsigned answer, int seen[FLOWS]) {
         resp[1] = (uint8_t)(0x80 | req[1]);
         memcpy(resp + 4, &epoch, 4);
         if (req[1] == 0) {
-            scripted_answer_announce(server, &client, 0, 9);
+            scripted_answer_announce(server, &client, 0, 9, 1000);
             continue;
         }
         TEST(got >= 12);
@@ -78,18 +78,6 @@ static void gateway(PCP_SOCKET server, unsigned answer, int seen[FLOWS]) {
             scripted_server_send(server, resp, 16, &client);
         }
     }
-}
-
-static pcp_flow_t *map(pcp_ctx_t *ctx, int i) {
-    char addr[32];
-    pcp_flow_t *flow;
-
-    TEST(snprintf(addr, sizeof(addr), "127.0.0.1:%d", 1234 + i) <
-         (int)sizeof(addr));
-    flow =
-        pcp_new_flow(ctx, Sock_pton(addr), NULL, NULL, IPPROTO_TCP, 3600, NULL);
-    TEST(flow != NULL);
-    return flow;
 }
 
 static void run(pcp_ctx_t *ctx, int ms) {
@@ -127,8 +115,8 @@ static void other_gateway_does_not_hold(void) {
     TEST(snprintf(addr, sizeof(addr), "127.0.0.2:%d", port_b) <
          (int)sizeof(addr));
     TEST(pcp_add_server(ctx, Sock_pton(addr), 0) == 1);
-    map(ctx, 0);
-    map(ctx, 1);
+    scripted_new_flow(ctx, 0);
+    scripted_new_flow(ctx, 1);
     for (ms = 0; ms < 1000; ms += 10) {
         run(ctx, 10);
         gateway(a, 0, seen_a);
@@ -153,7 +141,7 @@ static void lost_answer_does_not_block(void) {
     pcp_ctx_t *ctx = scripted_client(0, port);
     pcp_flow_t *flows[FLOWS];
 
-    flows[0] = map(ctx, 0);
+    flows[0] = scripted_new_flow(ctx, 0);
     for (i = 0;
          i < 20 && scripted_flow_info(flows[0]).result != pcp_state_succeeded;
          i++) {
@@ -161,8 +149,8 @@ static void lost_answer_does_not_block(void) {
         gateway(server, ~0u, seen);
     }
     TEST(scripted_flow_info(flows[0]).result == pcp_state_succeeded);
-    flows[1] = map(ctx, 1);
-    flows[2] = map(ctx, 2);
+    flows[1] = scripted_new_flow(ctx, 1);
+    flows[2] = scripted_new_flow(ctx, 2);
     for (i = 0; i < 20 && !seen[1] && !seen[2]; i++) {
         run(ctx, 10);
         gateway(server, 1u, seen); // answers neither
@@ -291,7 +279,7 @@ int main(void) {
             }
             if (req[1] == 0) {
                 // external address request: answer at once with 9.9.9.9
-                scripted_answer_announce(server, &client, 0, 9);
+                scripted_answer_announce(server, &client, 0, 9, 1000);
             } else if (got >= 12) {
                 if (has_pending &&
                     memcmp(pending + 8, req + 4, 2) != 0) { // another port
