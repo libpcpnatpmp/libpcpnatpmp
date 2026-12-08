@@ -39,7 +39,7 @@ Addresses are written `address[:port]`; put an IPv6 address in brackets when it 
 
     -T, --timeout
         Sets the timeout, for how long should client wait on the response
-        from server, in seconds (default 1).
+        from server, in seconds (default 1, at most 2147483).
 
     -f, --fast-return
         Exit as soon as the first PCP response arrives.
@@ -58,11 +58,12 @@ MAP and PEER options:
 
     -t, -u, -n
         These three options are used to set the flow’s protocol type:
-        --tcp (the default), --udp, or --protocol with a protocol number.
+        --tcp (the default), --udp, or --protocol with a protocol number
+        (0-255) or a name from the system protocol table, such as udp or sctp.
 
     -l, --lifetime
-        Requested lifetime of the mapping in seconds (default 900). A
-        lifetime of 0 deletes the mapping.
+        Requested lifetime of the mapping in seconds, 0-4294967295 (default
+        900). A lifetime of 0 deletes the mapping.
 
     --nonce
         Mapping nonce to send, as exactly 24 hex characters, instead of a
@@ -84,14 +85,15 @@ Flow priority options, in builds made with `./configure --enable-flow-priority` 
 
     -U, --dscp-up
     -D, --dscp-down
-        DSCP values for the FLOW_PRIORITY option of a MAP or PEER request.
+        DSCP values (0-63) for the FLOW_PRIORITY option of a MAP or PEER
+        request.
 
 SADSCP options, in builds made with `./configure --enable-learn-dscp` or `cmake -DENABLE_SADSCP=ON`. They send a SADSCP request instead of MAP or PEER, so they cannot be combined with the MAP and PEER options:
 
     -J, --jitter-tolerance
     -L, --loss-tolerance
     -E, --delay-tolerance
-        Tolerances to ask a DSCP value for (each defaults to 3).
+        Tolerances to ask a DSCP value for, 0-3 (each defaults to 3).
 
     -A, --app-name
         Application name to ask a DSCP value for.
@@ -117,7 +119,7 @@ Exit status
 | Code | Meaning |
 |---|---|
 | 0 | The server accepted the request. |
-| 1 | Nothing was sent: bad or conflicting options, or the request could not be built. |
+| 1 | Nothing was sent: bad or conflicting options, a number outside its range, or the request could not be built. |
 | 2 | The wait stopped at the timeout (-T) before all servers answered. Some servers can have answered, and a mapping can exist. Use -f to stop at the first response. |
 | 3 | The server refused the request with a short-lifetime error, one that may go away if the request is retried later. |
 | 4 | The request failed. |

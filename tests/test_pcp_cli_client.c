@@ -23,6 +23,7 @@
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -209,6 +210,134 @@ static void test_invalid_inputs(void) {
         TEST(result.exit_code != 0);
         free_cli_run_result(&result);
     }
+}
+
+// Each case is an option, a value it must refuse, and the error it prints.
+static void test_invalid_numbers(void) {
+    const char *cases[][3] = {
+        {"--lifetime", "abc", "Invalid value for --lifetime: 'abc'"},
+        {"--lifetime", "-5", "Invalid value for --lifetime: '-5'"},
+        {"--lifetime", "4294967296",
+         "Invalid value for --lifetime: '4294967296'"},
+        {"--lifetime", "5x", "Invalid value for --lifetime: '5x'"},
+        {"--lifetime", "", "Invalid value for --lifetime: ''"},
+        {"--timeout", "abc", "Invalid value for --timeout: 'abc'"},
+        {"--timeout", "-1", "Invalid value for --timeout: '-1'"},
+        {"--timeout", "5000000", "Invalid value for --timeout: '5000000'"},
+        {"--pcp-version", "abc", "Invalid value for --pcp-version: 'abc'"},
+        // one above PCP_MAX_SUPPORTED_VERSION
+        {"--pcp-version", "3", "Invalid value for --pcp-version: '3'"},
+        {"--pcp-version", "257", "Invalid value for --pcp-version: '257'"},
+        {"--protocol", "300", "Invalid value for --protocol: '300'"},
+        {"--protocol", "nosuchproto", "Unknown protocol 'nosuchproto'."},
+        // only digits alone are a number; 1x is looked up as a name
+        {"--protocol", "1x", "Unknown protocol '1x'."},
+#ifdef PCP_FLOW_PRIORITY
+        {"--dscp-up", "64", "Invalid value for --dscp-up: '64'"},
+        {"--dscp-down", "200", "Invalid value for --dscp-down: '200'"},
+        {"-U", "64", "Invalid value for --dscp-up: '64'"},
+        {"-D", "x", "Invalid value for --dscp-down: 'x'"},
+#endif
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char *argv[] = {"pcpnatpmpc",        "-d",
+                        "--internal",        "127.0.0.1:1234",
+                        (char *)cases[i][0], (char *)cases[i][1]};
+        cli_run_result_t result =
+            run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+
+        expect_exit_code(&result, 1);
+        TEST(contains_string(result.stderr_data, cases[i][2]));
+        free_cli_run_result(&result);
+    }
+
+#ifdef PCP_SADSCP
+    {
+        const char *tolerances[] = {"--jitter-tolerance",
+                                    "--loss-tolerance",
+                                    "--delay-tolerance",
+                                    "-J",
+                                    "-L",
+                                    "-E"};
+
+        for (i = 0; i < sizeof(tolerances) / sizeof(tolerances[0]); i++) {
+            char *argv[] = {"pcpnatpmpc", "-d", (char *)tolerances[i], "4"};
+            cli_run_result_t result =
+                run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+
+            expect_exit_code(&result, 1);
+            TEST(contains_string(result.stderr_data, "' (expected 0-3)"));
+            free_cli_run_result(&result);
+        }
+    }
+#endif
+}
+
+// -n takes the bounds of the protocol field and a name from the system's
+// protocol database; a host without "udp" in that database skips the name.
+static void test_protocol_values(void) {
+    struct {
+        const char *internal;
+        const char *protocol;
+        const char *shown;
+    } cases[] = {
+        // protocol 0 means all protocols and needs internal port 0
+        {"127.0.0.1:0", "0", "UNK"},
+        {"127.0.0.1:1234", "255", "UNK"},
+        {"127.0.0.1:1234", "udp", "UDP"},
+    };
+    test_pcp_server_config_t config;
+    char server_arg[32];
+    char port[8];
+    size_t i;
+
+    test_pcp_server_config_init(&config);
+    config.server_info.end_after_recv = 1;
+    // each case stops its server before the next one starts
+    config.server_port = free_port(port, sizeof(port), "0.0.0.0");
+    build_server_arg(server_arg, sizeof(server_arg), "127.0.0.1",
+                     config.server_port);
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char *argv[] = {"pcpnatpmpc", "-d", "-s", server_arg, "-i",
+                        (char *)cases[i].internal, "-n",
+                        (char *)cases[i].protocol,
+                        // the longest timeout, in a wait that runs
+                        "-T", "2147483"};
+        cli_run_result_t result;
+
+        if (strcmp(cases[i].protocol, "udp") == 0 &&
+            getprotobyname("udp") == NULL) {
+            printf("No \"udp\" in the protocol database: skipping -n udp\n");
+            continue;
+        }
+        result = run_cli_with_servers((int)(sizeof(argv) / sizeof(argv[0])),
+                                      argv, &config, 1);
+        expect_exit_code(&result, 0);
+        TEST(contains_string(result.stdout_data, cases[i].shown));
+        free_cli_run_result(&result);
+    }
+}
+
+// The highest value of each number option is taken. The -h at the end
+// exits with 0 once the options before it are parsed.
+static void test_number_limits(void) {
+    char *argv[] = {"pcpnatpmpc", "-l", "4294967295", "-T", "2147483", "-v",
+                    "2",          "-n", "255",
+#ifdef PCP_FLOW_PRIORITY
+                    "-U",         "63", "-D",         "63",
+#endif
+#ifdef PCP_SADSCP
+                    "-J",         "3",  "-L",         "3",  "-E",      "3",
+#endif
+                    "-h"};
+    cli_run_result_t result =
+        run_cli((int)(sizeof(argv) / sizeof(argv[0])), argv);
+
+    expect_exit_code(&result, 0);
+    free_cli_run_result(&result);
 }
 
 static void test_timeout_and_parse_cases(void) {
@@ -741,6 +870,9 @@ int main(void) {
 
     test_usage_output();
     test_invalid_inputs();
+    test_invalid_numbers();
+    test_number_limits();
+    test_protocol_values();
     test_timeout_and_parse_cases();
     test_ipv4_server_cases();
     test_silent_server();
